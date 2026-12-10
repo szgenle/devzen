@@ -5,7 +5,7 @@ import type {
   RelocationRecord,
   RelocationStatus
 } from '@shared/types';
-import type { Messages } from '../utils/i18n';
+import { IMPACT_LEVEL_KEY, getPresetImpact, type Messages } from '../utils/i18n';
 import { shortenPath, formatRelative, formatBytes } from '../utils/format';
 
 interface Props {
@@ -46,7 +46,8 @@ const STATUS_CLASS: Record<RelocationStatus, string> = {
 /**
  * 冷区腾挪独立页：
  *  - 头部：冷区目录、所在卷与连接状态（外接盘未连接 / 未设置时引导去首选项）
- *  - 常见开发目录预设：一键带入路径打开腾挪对话框；已腾挪的置灰
+ *  - 常见开发目录预设：一键带入路径打开腾挪对话框；已腾挪的置灰；
+ *    卡片上标出「搬走后的影响」等级，悬停可见完整说明
  *  - 冷区条目清单：四态（在冷区 / 外接盘未连接 / 已恢复 / 副本丢失），
  *    操作有恢复、校验、删除副本、重试删除原目录、忘记
  */
@@ -253,22 +254,31 @@ export function ColdStorageScreen({
             <div className="archives-empty muted">{t.coldPresetsEmpty}</div>
           ) : (
             <div className="cold-presets">
-              {visiblePresets.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`cold-preset ${p.relocated ? 'is-relocated' : ''}`}
-                  onClick={() => onRelocate(p)}
-                  disabled={p.relocated}
-                  title={p.path}
-                >
-                  <span className="cold-preset-label">
-                    {p.label}
-                    {p.relocated && ` · ${t.coldPresetRelocated}`}
-                  </span>
-                  <span className="cold-preset-path">{shortenPath(p.path, 48)}</span>
-                </button>
-              ))}
+              {visiblePresets.map((p) => {
+                // 已腾挪的目录不再显示影响说明
+                const impact = p.relocated ? null : getPresetImpact(p.id, lang);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`cold-preset ${p.relocated ? 'is-relocated' : ''}`}
+                    onClick={() => onRelocate(p)}
+                    disabled={p.relocated}
+                    title={impact ? `${p.path}\n\n${impact.text}` : p.path}
+                  >
+                    <span className="cold-preset-label">
+                      {p.label}
+                      {p.relocated && ` · ${t.coldPresetRelocated}`}
+                      {impact && (
+                        <span className={`relocation-impact-tag is-${impact.level}`}>
+                          {t[IMPACT_LEVEL_KEY[impact.level]]}
+                        </span>
+                      )}
+                    </span>
+                    <span className="cold-preset-path">{shortenPath(p.path, 48)}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>

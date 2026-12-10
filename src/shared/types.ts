@@ -336,8 +336,8 @@ export interface RelocationRecord {
 export interface RelocationProgress {
   /** 操作 id（与 RelocationRecord.id 一致） */
   id: string;
-  /** scan=统计源目录；transfer=写入冷区；verify=校验；restore=恢复到原位 */
-  phase: 'scan' | 'transfer' | 'verify' | 'restore';
+  /** scan=统计源目录；transfer=写入冷区；verify=校验；restore=恢复到原位；remove=收尾删除（源目录 / 冷区副本） */
+  phase: 'scan' | 'transfer' | 'verify' | 'restore' | 'remove';
   bytesProcessed: number;
   bytesTotal: number;
   currentEntry?: string;
@@ -353,9 +353,57 @@ export type RelocationPresetCategory =
   | 'ai'
   | 'tools';
 
+/**
+ * 常见开发目录预设 id。主进程的预设定义（src/main/core/relocation-presets.ts）和渲染层的
+ * 「搬走后的影响」说明（src/renderer/src/utils/i18n.ts）都以它为键：新增预设时两边都必须补上，否则 TS 报错。
+ */
+export type RelocationPresetId =
+  | 'android-sdk'
+  | 'android-avd'
+  | 'android-studio-cache'
+  | 'gradle-caches'
+  | 'gradle-wrapper'
+  | 'xcode-derived-data'
+  | 'xcode-device-support'
+  | 'xcode-archives'
+  | 'simulator-caches'
+  | 'cocoapods-specs'
+  | 'cocoapods-cache'
+  | 'unity-cache'
+  | 'unity-upm-cache'
+  | 'godot-templates'
+  | 'npm-cache'
+  | 'pnpm-store'
+  | 'pnpm-cache'
+  | 'yarn-cache'
+  | 'bun-cache'
+  | 'electron-cache'
+  | 'electron-builder-cache'
+  | 'playwright'
+  | 'puppeteer'
+  | 'maven'
+  | 'cargo-registry'
+  | 'cargo-git'
+  | 'rustup-toolchains'
+  | 'go-mod'
+  | 'go-build'
+  | 'nuget'
+  | 'homebrew-cache'
+  | 'konan'
+  | 'pip-cache'
+  | 'uv-cache'
+  | 'pyenv-versions'
+  | 'miniconda-envs'
+  | 'anaconda-envs'
+  | 'virtualenvs'
+  | 'ollama-models'
+  | 'huggingface'
+  | 'torch'
+  | 'jetbrains-cache';
+
 /** 预设的常见开发目录 */
 export interface RelocationPreset {
-  id: string;
+  id: RelocationPresetId;
   /** 展示名 */
   label: string;
   category: RelocationPresetCategory;

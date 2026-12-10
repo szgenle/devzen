@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
   RelocateResult,
+  RelocationPresetId,
   RelocationPreflightResult,
   RelocationStorageMode
 } from '@shared/types';
-import type { Messages } from '../utils/i18n';
+import { IMPACT_LEVEL_KEY, getPresetImpact, type Messages } from '../utils/i18n';
+import type { Lang } from '../utils/preferences';
 import { formatBytes, ipcErrorMessage } from '../utils/format';
 
 interface Props {
   /** 打开对话框时带入的源目录（预设入口）；自选目录时为空串 */
   initialPath: string;
   /** 来源预设 id；null 表示用户自选目录 */
-  presetId: string | null;
+  presetId: RelocationPresetId | null;
   /** 预设含不可再生内容（如 Xcode 归档），需要额外的确认 */
   irreplaceable: boolean;
   /** 冷区目录是否已设置；未设置时引导去首选项 */
@@ -21,6 +23,8 @@ interface Props {
   onOpenSettings: () => void;
   /** 腾挪成功；上层负责关闭对话框并刷新列表 */
   onDone: (result: RelocateResult) => void;
+  /** 腾挪调用结束（无论成败）后触发；上层据此收起进度框 */
+  onSettled: () => void;
 }
 
 /** 预检防抖：用户输入路径 / 切换模式后稍等再查 */
@@ -29,10 +33,11 @@ const PREFLIGHT_DEBOUNCE_MS = 400;
 /**
  * 腾挪对话框：
  *  1. 源目录 + 存储形态（tar 默认 / raw）；路径或模式变化后防抖调用 relocationPreflight，
- *     并可在 Finder 中查看源目录以便实际核查
+ *     并可在 Finder 中查看源目录以便实际核查；源目录是预设时在下方说明「搬走后的影响」
  *  2. 展示体积、条目数、冷区卷信息与风险提示；有提示时须勾选「我已了解风险」
  *  3. 空间不足 / 预检失败 / 冷区未设置时禁止提交
- *  4. 执行 relocate；失败信息直接打印在弹窗内，成功后回调 onDone
+ *  4. 执行 relocate；失败信息直接打印在弹窗内，成功后回调 onDone；
+ *     无论成败都先回调 onSettled 收起进度框
  */
 export function RelocateDialog({
   initialPath,
@@ -42,7 +47,8 @@ export function RelocateDialog({
   t,
   onClose,
   onOpenSettings,
-  onDone
+  onDone,
+  onSettled
 }: Props) {
   const [sourcePath, setSourcePath] = useState(initialPath.trim());
   const [mode, setMode] = useState<RelocationStorageMode>('tar');
@@ -59,6 +65,8 @@ export function RelocateDialog({
   const fromPreset = Boolean(presetId) && sourcePath.trim() === initialPath.trim();
   const effectivePresetId = fromPreset ? presetId : null;
   const effectiveIrreplaceable = fromPreset && irreplaceable;
+  // 预设目录「搬走后的影响」：路径改成别的目录后说明不再适用，随之隐藏
+  const impact = fromPreset ? getPresetImpact(presetId, t._lang as Lang) : null;
 
   useEffect(() => {
     const p = sourcePath.trim();
@@ -127,12 +135,15 @@ export function RelocateDialog({
     setErrMsg('');
     try {
       const res = await window.devzen.relocate(p, mode, effectivePresetId);
+      // 任务已结束，立刻收起进度框：onDone 里可能有阻塞式 alert，不能等到 finally
+      onSettled();
       if (res.success) {
         onDone(res);
         return;
       }
       setErrMsg(res.error ?? 'unknown error');
     } catch (e) {
+      onSettled();
       setErrMsg(ipcErrorMessage(e));
     } finally {
       setRunning(false);
@@ -179,6 +190,19 @@ export function RelocateDialog({
               </div>
             </div>
           </div>
+
+          {impact && (
+            <div className={`relocation-impact is-${impact.level}`}>
+              <div className="relocation-impact-head">
+                <span className="relocation-impact-title">{t.relocationImpactTitle}</span>
+                <span className={`relocation-impact-tag is-${impact.level}`}>
+                  {t[IMPACT_LEVEL_KEY[impact.level]]}
+                </span>
+              </div>
+              <p className="relocation-impact-text">{impact.text}</p>
+              <p className="relocation-impact-note">{t.relocationImpactQuitNote}</p>
+            </div>
+          )}
 
           <div className="restore-bundle-row">
             <span className="restore-bundle-key">{t.relocateModeLabel}</span>

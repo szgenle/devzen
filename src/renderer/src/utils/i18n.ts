@@ -2,6 +2,7 @@
  * 极简 i18n：覆盖应用内所有用户可见文案。
  * 新增语言只需添加一个 Record 即可。
  */
+import type { RelocationPresetId } from '@shared/types';
 import type { Lang } from './preferences';
 
 const zh: Record<string, string> = {
@@ -393,6 +394,11 @@ const zh: Record<string, string> = {
   relocateSourceLabel: '源目录',
   relocatePickDir: '选择目录…',
   relocateReveal: '在 Finder 中查看',
+  relocationImpactTitle: '搬走后的影响',
+  relocationImpactCache: '纯缓存',
+  relocationImpactUnavailable: '恢复前不可用',
+  relocationImpactData: '含不可再生的数据',
+  relocationImpactQuitNote: '腾挪前先退出正在使用这个目录的程序（IDE、构建进程、包管理器等）。',
   relocateModeLabel: '存储形态',
   relocateModeTar: 'tar 打包（推荐）',
   relocateModeTarDesc: '完整保留权限、xattr、符号链接与硬链接，恢复时逐项校验。',
@@ -405,7 +411,7 @@ const zh: Record<string, string> = {
   relocateColdVolumeLabel: '冷区卷',
   relocateInsufficientSpace: '冷区剩余空间不足：需要约 {size}，当前可用 {free}。',
   relocateWarningsTitle: '请注意',
-  relocateIrreplaceableWarn: '该目录包含不可再生的内容（如 Xcode 归档），请确认冷区可靠或另有备份。',
+  relocateIrreplaceableWarn: '该目录里有丢了就无法重建的内容，请确认冷区磁盘可靠或另有备份。',
   relocateAck: '我已了解上述风险',
   relocateFlowNote: '流程：统计源目录 → 写入冷区副本 → 回读校验 → 删除原目录。任一步失败都不会触碰原目录。',
   relocateConfirm: '开始腾挪',
@@ -425,6 +431,8 @@ const zh: Record<string, string> = {
   relocationPhaseTransfer: '正在写入冷区…',
   relocationPhaseVerify: '正在校验…',
   relocationPhaseRestore: '正在复制到目标目录…',
+  relocationPhaseRemoveSource: '正在删除原目录…',
+  relocationPhaseRemoveCopy: '正在删除冷区副本…',
   coldSettingsTitle: '冷区目录（外接盘）',
   coldSettingsDesc: '「冷区腾挪」把暂时不用的目录搬到外接盘上的这个目录，需要时一键恢复到原位置。',
   coldSettingsRemapped: '已把 {count} 条腾挪记录改指向新目录。',
@@ -806,6 +814,11 @@ const en: Record<string, string> = {
   relocateSourceLabel: 'Source directory',
   relocatePickDir: 'Choose…',
   relocateReveal: 'Show in Finder',
+  relocationImpactTitle: 'What happens after moving',
+  relocationImpactCache: 'Cache only',
+  relocationImpactUnavailable: 'Unavailable until restored',
+  relocationImpactData: 'Holds irreplaceable data',
+  relocationImpactQuitNote: 'Quit any app that uses this directory first (IDEs, build processes, package managers).',
   relocateModeLabel: 'Storage mode',
   relocateModeTar: 'tar archive (recommended)',
   relocateModeTarDesc: 'Preserves permissions, xattrs, symlinks and hard links; verified item by item on restore.',
@@ -818,7 +831,7 @@ const en: Record<string, string> = {
   relocateColdVolumeLabel: 'Cold volume',
   relocateInsufficientSpace: 'Not enough space in cold storage: about {size} needed, {free} free.',
   relocateWarningsTitle: 'Please note',
-  relocateIrreplaceableWarn: 'This directory contains irreplaceable content (e.g. Xcode archives). Make sure cold storage is reliable or keep another backup.',
+  relocateIrreplaceableWarn: 'This directory holds content that cannot be rebuilt if lost. Make sure cold storage is reliable or keep another backup.',
   relocateAck: 'I understand the risks above',
   relocateFlowNote: 'Flow: scan source → write cold copy → verify → remove original. If any step fails, the original is left untouched.',
   relocateConfirm: 'Relocate',
@@ -838,6 +851,8 @@ const en: Record<string, string> = {
   relocationPhaseTransfer: 'Writing to cold storage…',
   relocationPhaseVerify: 'Verifying…',
   relocationPhaseRestore: 'Copying to target directory…',
+  relocationPhaseRemoveSource: 'Removing original directory…',
+  relocationPhaseRemoveCopy: 'Removing cold copy…',
   coldSettingsTitle: 'Cold storage directory (external disk)',
   coldSettingsDesc: '"Relocate to cold storage" moves rarely used directories into this directory on the external disk; restore them in place later.',
   coldSettingsRemapped: 'Re-pointed {count} relocation record(s) to the new directory.',
@@ -853,4 +868,408 @@ export type MessageKey = keyof typeof zh;
 
 export function getMessages(lang: Lang): Messages {
   return messages[lang] ?? messages.zh;
+}
+
+// ---------------- 常见开发目录：搬走后的影响 ----------------
+
+/** 影响等级：cache = 只是缓存，下次用到自动重建；unavailable = 恢复前相关功能不可用；data = 含不会自动重建的数据 */
+export type RelocationImpactLevel = 'cache' | 'unavailable' | 'data';
+
+export interface RelocationImpact {
+  level: RelocationImpactLevel;
+  /** 搬走后的影响说明 */
+  text: string;
+}
+
+/** 各等级标签对应的文案键 */
+export const IMPACT_LEVEL_KEY: Record<RelocationImpactLevel, string> = {
+  cache: 'relocationImpactCache',
+  unavailable: 'relocationImpactUnavailable',
+  data: 'relocationImpactData'
+};
+
+/**
+ * 以预设 id 为键，缺任何一条 TS 都会报错。不做成普通文案键是因为 Messages 为 Record<string, string>，
+ * 那样漏译只会在运行时显示 undefined。每条说明写的都是核实过的工具行为（官方文档或目录实际结构），改动时先核实再写。
+ */
+const PRESET_IMPACT_ZH: Record<RelocationPresetId, RelocationImpact> = {
+  // ---- 移动开发 ----
+  'android-sdk': {
+    level: 'unavailable',
+    text: 'Android Studio 和 Gradle 找不到 SDK，Android 项目在恢复前无法编译、运行，SDK 自带的 adb、emulator 等命令也用不了。恢复后路径不变，直接可用；也可以在 Android Studio 的 SDK Manager 里重新下载（数 GB，需联网）。'
+  },
+  'android-avd': {
+    level: 'data',
+    text: '这些模拟器会从设备列表里消失、无法启动。模拟器里安装的应用、登录的账号和数据，任何工具都不会自动重建，恢复之后才会回来。'
+  },
+  'android-studio-cache': {
+    level: 'data',
+    text: 'Android Studio 的索引和缓存，其中也包含 Local History（本地修改历史）。下次打开项目时会重新建立索引（较慢）；恢复前无法用 Local History 找回未提交的历史版本。IDE 的设置、插件和项目本身不受影响。'
+  },
+  'gradle-caches': {
+    level: 'cache',
+    text: 'Gradle 下载的依赖和各种转换缓存。已构建过的项目不受影响；下次构建时会自动重新下载、重新生成，需要联网，首次会明显变慢。'
+  },
+  'gradle-wrapper': {
+    level: 'cache',
+    text: '各版本 Gradle 的发行包。下次运行 ./gradlew 时会自动重新下载对应版本（每个版本一两百 MB，需联网）。'
+  },
+
+  // ---- Apple 生态 ----
+  'xcode-derived-data': {
+    level: 'cache',
+    text: 'Xcode 的编译中间产物和索引。下次编译时自动重建，包括重新拉取 Swift Package 依赖；首次是全量编译，会慢很多。'
+  },
+  'xcode-device-support': {
+    level: 'cache',
+    text: '连接真机调试用的符号文件。下次连接对应设备时 Xcode 会重新生成（要等几分钟），无需恢复。'
+  },
+  'xcode-archives': {
+    level: 'data',
+    text: 'Xcode Organizer 里的归档。恢复前无法用它们上传 App Store / TestFlight，也无法还原这些版本的崩溃符号；归档本身无法重新生成。'
+  },
+  'simulator-caches': {
+    level: 'cache',
+    text: '模拟器的系统符号缓存。下次启动模拟器时自动重建，首次启动会慢一些。模拟器设备和其中的数据不在这个目录，不受影响。'
+  },
+  'cocoapods-specs': {
+    level: 'cache',
+    text: 'CocoaPods 的 Specs 索引。下次 pod install 时会自动重新建立，需要联网，可能要几分钟。'
+  },
+  'cocoapods-cache': {
+    level: 'cache',
+    text: 'CocoaPods 下载过的 pod 源码包。下次 pod install / pod update 需要时重新联网下载；项目里已经安装好的 Pods 不受影响。'
+  },
+  'unity-cache': {
+    level: 'cache',
+    text: 'Unity 2022 及更早版本的 Package Manager 全局缓存：注册表元数据、下载并解压的包，以及旧版编辑器从资源商店下载的包。下次打开项目时 Unity 会按清单重新下载需要的包（需联网）；项目本身不受影响。资源商店里已下架的包无法重新下载。'
+  },
+  'unity-upm-cache': {
+    level: 'cache',
+    text: 'Unity 6 及更新版本的 Package Manager 全局缓存：从注册表取到的包内容和元数据，以及通过 Git LFS 下载的文件。下次打开项目时 Unity 会自动重新下载（需联网），首次会慢一些；项目本身不受影响。'
+  },
+  'godot-templates': {
+    level: 'unavailable',
+    text: 'Godot 的导出模板。恢复前 Godot 无法导出 Android / iOS / 桌面安装包，编辑器和项目本身不受影响；也可以在 Godot 的「管理导出模板」里重新下载（需联网）。'
+  },
+
+  // ---- 前端 ----
+  'npm-cache': {
+    level: 'cache',
+    text: 'npm 下载过的包。已安装的 node_modules 不受影响；下次 npm install 需要的包会重新联网下载，缓存目录会自动重建。等同于 npm cache clean --force。'
+  },
+  'pnpm-store': {
+    level: 'cache',
+    text: 'pnpm 的全局包仓库。已安装的 node_modules 不受影响（里面的文件不会跟着消失）；下次 pnpm install 时重新下载并重建，需要联网。'
+  },
+  'pnpm-cache': {
+    level: 'cache',
+    text: 'pnpm 的注册表元数据缓存。下次安装时自动重新获取，只是首次查询稍慢。'
+  },
+  'yarn-cache': {
+    level: 'cache',
+    text: 'Yarn Classic 下载过的包。下次 yarn install 需要时重新联网下载；项目里已安装的依赖不受影响。Yarn 2+ 的缓存在各项目的 .yarn 目录里，不在这里。'
+  },
+  'bun-cache': {
+    level: 'cache',
+    text: 'bun 下载过的包。已安装到项目里的依赖不受影响（bunfig.toml 里开启了 globalStore 的项目除外，它们的依赖是指向这里的链接）；下次 bun install 重新联网下载。等同于 bun pm cache rm。'
+  },
+  'electron-cache': {
+    level: 'cache',
+    text: '安装 electron npm 包时下载的 Electron 压缩包。各项目 node_modules 里已经装好的 Electron 不受影响；下次安装或打包需要时重新联网下载（每个版本约 100 MB）。'
+  },
+  'electron-builder-cache': {
+    level: 'cache',
+    text: 'electron-builder 打包时用到的 Electron 发行包和打包工具。下次打包时自动重新下载，需要联网。'
+  },
+  'playwright': {
+    level: 'unavailable',
+    text: 'Playwright 下载的 Chromium / Firefox / WebKit。恢复前测试会因找不到浏览器而失败；需要执行 npx playwright install 重新下载（数百 MB，需联网），或把目录恢复回来。'
+  },
+  'puppeteer': {
+    level: 'unavailable',
+    text: 'Puppeteer 下载的 Chrome。恢复前启动浏览器会失败；需要执行 npx puppeteer browsers install 重新下载（需联网），或把目录恢复回来。'
+  },
+
+  // ---- 后端 ----
+  'maven': {
+    level: 'cache',
+    text: 'Maven / Gradle 下载的 Java 依赖。下次构建时自动重新下载，需要联网。注意：用 mvn install 安装到本地仓库的自建构件不会从网上下载，需要重新构建安装。settings.xml（镜像、私服账号）不在这里，不受影响。'
+  },
+  'cargo-registry': {
+    level: 'cache',
+    text: 'crates.io 下载的 crate 源码和索引。下次 cargo build 时自动重新下载，需要联网；已编译的 target 目录不受影响。'
+  },
+  'cargo-git': {
+    level: 'cache',
+    text: '以 git 方式依赖的 crate 的克隆。下次 cargo build 时自动重新克隆，需要联网并能访问对应仓库。'
+  },
+  'rustup-toolchains': {
+    level: 'unavailable',
+    text: '用 rustup 安装的 Rust 工具链（rustc、cargo、标准库）。恢复前 cargo / rustc 会报 toolchain 未安装，Rust 项目无法编译。也可以用 rustup toolchain install 重新下载（每套几百 MB，需联网）；项目用 rust-toolchain.toml 指定版本时，rustup 会在首次调用时自动重装。'
+  },
+  'go-mod': {
+    level: 'cache',
+    text: '下载过的 Go 模块源码。下次 go build / go mod download 时自动重新下载，需要联网；带 vendor 目录的项目不受影响。等同于 go clean -modcache。'
+  },
+  'go-build': {
+    level: 'cache',
+    text: 'Go 的编译缓存。下次编译时自动重建，首次会变慢。等同于 go clean -cache。'
+  },
+  'nuget': {
+    level: 'cache',
+    text: '下载过的 .NET NuGet 包。下次还原（dotnet restore / 构建）时自动重新下载，需要联网；来自本地私有源的包需要该源仍然可用。'
+  },
+  'homebrew-cache': {
+    level: 'cache',
+    text: 'brew 下载过的安装包。已安装的软件不受影响；下次 brew install / upgrade 需要时重新联网下载。'
+  },
+  'konan': {
+    level: 'cache',
+    text: 'Kotlin/Native 编译器及依赖。下次构建 Kotlin/Native 目标时，Gradle 插件会自动重新下载（几百 MB，需联网）。'
+  },
+
+  // ---- Python 环境 ----
+  'pip-cache': {
+    level: 'cache',
+    text: 'pip 下载过的包，只用来加速重复安装。已安装的 Python 包和虚拟环境都不受影响；下次 pip install 需要的包会重新联网下载，首次会慢一些，缓存目录会自动重建。等同于 pip cache purge。'
+  },
+  'uv-cache': {
+    level: 'cache',
+    text: 'uv 下载过的包和构建产物。已创建的虚拟环境不受影响；下次 uv sync / uv pip install 时自动重新下载和构建，需要联网。等同于 uv cache clean。'
+  },
+  'pyenv-versions': {
+    level: 'unavailable',
+    text: '用 pyenv 安装的 Python 解释器。恢复前这些版本用不了：指定了版本的项目会报 version not installed，基于它们创建的虚拟环境里的 python 链接会失效。可以用 pyenv install <版本> 重新安装，但那些虚拟环境需要删掉重建。'
+  },
+  'miniconda-envs': {
+    level: 'data',
+    text: 'conda 环境。恢复前无法激活或使用这些环境（base 环境不受影响），指向它们的 Jupyter kernel 等也会失效。工具不会自动重建：除非手头有 environment.yml 或导出的包列表，否则环境里装了什么只有恢复后才能找回。'
+  },
+  'anaconda-envs': {
+    level: 'data',
+    text: 'conda 环境。恢复前无法激活或使用这些环境（base 环境不受影响），指向它们的 Jupyter kernel 等也会失效。工具不会自动重建：除非手头有 environment.yml 或导出的包列表，否则环境里装了什么只有恢复后才能找回。'
+  },
+  'virtualenvs': {
+    level: 'data',
+    text: 'virtualenvwrapper 创建的虚拟环境。恢复前无法用 workon 进入或使用这些环境。工具不会自动重建：除非手头有 requirements.txt 之类的导出，否则需要恢复才能找回。'
+  },
+
+  // ---- AI / 模型 ----
+  'ollama-models': {
+    level: 'data',
+    text: '已下载或自己创建的本地模型。恢复前 ollama list 为空，无法运行这些模型。从官方仓库下载的模型可以用 ollama pull 重新拉取（每个几 GB）；自己导入权重创建的模型无法重新拉取，只能恢复。'
+  },
+  'huggingface': {
+    level: 'cache',
+    text: '从 Hugging Face Hub 下载的模型和快照。下次加载对应模型时自动重新下载（可能几 GB，需要联网和访问权限）。'
+  },
+  'torch': {
+    level: 'cache',
+    text: 'torch.hub / torchvision 下载的预训练模型权重。下次加载时自动重新下载，需要联网。'
+  },
+
+  // ---- 工具 ----
+  'jetbrains-cache': {
+    level: 'data',
+    text: '所有 JetBrains IDE 的索引和缓存，其中也包含 Local History（本地修改历史）。下次打开项目时会重新建立索引（较慢）；恢复前无法用 Local History 找回未提交的历史版本。IDE 的设置、插件和项目本身不受影响。'
+  }
+};
+
+const PRESET_IMPACT_EN: Record<RelocationPresetId, RelocationImpact> = {
+  // ---- 移动开发 ----
+  'android-sdk': {
+    level: 'unavailable',
+    text: 'Android Studio and Gradle can no longer find the SDK. Until it is restored, Android projects will not build or run, and SDK tools such as adb and emulator stop working. Restoring brings everything back at the same path. Alternatively, re-download it from the SDK Manager in Android Studio (several GB, network required).'
+  },
+  'android-avd': {
+    level: 'data',
+    text: 'These emulators disappear from the device list and cannot be started. The apps, signed-in accounts and data inside them are not rebuilt by any tool; they come back only after a restore.'
+  },
+  'android-studio-cache': {
+    level: 'data',
+    text: 'Indexes and caches of Android Studio, which also include Local History. Projects are re-indexed the next time they open (slower), and until the directory is restored Local History cannot recover uncommitted revisions. IDE settings, plugins and the projects themselves are not affected.'
+  },
+  'gradle-caches': {
+    level: 'cache',
+    text: 'Dependencies and transform caches downloaded by Gradle. Projects that have been built are not affected; the next build downloads and regenerates them automatically, which needs a network connection and is noticeably slower the first time.'
+  },
+  'gradle-wrapper': {
+    level: 'cache',
+    text: 'Downloaded Gradle distributions. The next ./gradlew run downloads the matching version again (roughly 100-200 MB per version, network required).'
+  },
+
+  // ---- Apple 生态 ----
+  'xcode-derived-data': {
+    level: 'cache',
+    text: 'Xcode build products and indexes. Rebuilt automatically on the next build, including re-fetching Swift Package dependencies; the first build is a full build and takes much longer.'
+  },
+  'xcode-device-support': {
+    level: 'cache',
+    text: 'Debug symbols for physical iOS devices. Xcode regenerates them the next time the matching device is connected (allow a few minutes); no restore needed.'
+  },
+  'xcode-archives': {
+    level: 'data',
+    text: 'The archives shown in Xcode Organizer. Until restored, they cannot be uploaded to the App Store / TestFlight and crash reports from those builds cannot be symbolicated; archives cannot be regenerated.'
+  },
+  'simulator-caches': {
+    level: 'cache',
+    text: 'System symbol caches for the simulators. Rebuilt automatically the next time a simulator starts, which makes the first launch slower. Simulator devices and their data live elsewhere and are not affected.'
+  },
+  'cocoapods-specs': {
+    level: 'cache',
+    text: 'The CocoaPods Specs index. It is set up again automatically on the next pod install; this needs a network connection and can take a few minutes.'
+  },
+  'cocoapods-cache': {
+    level: 'cache',
+    text: 'Pod source packages downloaded by CocoaPods. Re-downloaded on the next pod install / pod update when needed; the Pods already installed in projects are not affected.'
+  },
+  'unity-cache': {
+    level: 'cache',
+    text: 'The Package Manager global cache of Unity 2022 and earlier: registry metadata, downloaded and extracted packages, and Asset Store packages fetched by older editors. Unity re-downloads the packages a project needs the next time it opens (network required); the project itself is not affected. Asset Store packages that have been removed from the store cannot be downloaded again.'
+  },
+  'unity-upm-cache': {
+    level: 'cache',
+    text: 'The Package Manager global cache of Unity 6 and later: package contents and metadata fetched from registries, plus files downloaded through Git LFS. Unity downloads them again automatically the next time a project opens (network required), which makes the first open slower; the project itself is not affected.'
+  },
+  'godot-templates': {
+    level: 'unavailable',
+    text: 'Godot export templates. Until restored, Godot cannot export Android / iOS / desktop builds; the editor and the projects themselves are not affected. They can also be re-downloaded from Manage Export Templates (network required).'
+  },
+
+  // ---- 前端 ----
+  'npm-cache': {
+    level: 'cache',
+    text: 'Packages downloaded by npm. Installed node_modules are not affected; the next npm install downloads what it needs again and the cache directory is rebuilt automatically. Same effect as npm cache clean --force.'
+  },
+  'pnpm-store': {
+    level: 'cache',
+    text: 'The global package store of pnpm. Installed node_modules keep working (their files do not disappear with the store); the next pnpm install downloads and rebuilds the store, network required.'
+  },
+  'pnpm-cache': {
+    level: 'cache',
+    text: 'Registry metadata cached by pnpm. Fetched again automatically on the next install; only the first lookup is slower.'
+  },
+  'yarn-cache': {
+    level: 'cache',
+    text: 'Packages downloaded by Yarn Classic. Re-downloaded on the next yarn install when needed; dependencies already installed in projects are not affected. Yarn 2+ keeps its cache in the .yarn directory of each project, not here.'
+  },
+  'bun-cache': {
+    level: 'cache',
+    text: 'Packages downloaded by bun. Dependencies already installed in projects keep working (except projects that enable globalStore in bunfig.toml, where they are links into this directory); the next bun install downloads them again. Same effect as bun pm cache rm.'
+  },
+  'electron-cache': {
+    level: 'cache',
+    text: 'Electron archives downloaded when installing the electron npm package. Electron already installed in the node_modules of a project is not affected; the next install or packaging run downloads it again when needed (about 100 MB per version).'
+  },
+  'electron-builder-cache': {
+    level: 'cache',
+    text: 'Electron distributions and packaging tools used by electron-builder. Downloaded again automatically on the next build; network required.'
+  },
+  'playwright': {
+    level: 'unavailable',
+    text: 'Chromium / Firefox / WebKit downloaded by Playwright. Until restored, tests fail because the browsers are missing; run npx playwright install to download them again (several hundred MB, network required), or restore the directory.'
+  },
+  'puppeteer': {
+    level: 'unavailable',
+    text: 'Chrome downloaded by Puppeteer. Until restored, launching the browser fails; run npx puppeteer browsers install to download it again (network required), or restore the directory.'
+  },
+
+  // ---- 后端 ----
+  'maven': {
+    level: 'cache',
+    text: 'Java dependencies downloaded by Maven / Gradle. Downloaded again automatically on the next build; network required. Note: artifacts you installed yourself with mvn install are not fetched from any remote and must be built and installed again. settings.xml (mirrors, credentials) is not stored here and is not affected.'
+  },
+  'cargo-registry': {
+    level: 'cache',
+    text: 'Crate sources and the index downloaded from crates.io. Downloaded again automatically on the next cargo build; network required. Existing target directories are not affected.'
+  },
+  'cargo-git': {
+    level: 'cache',
+    text: 'Checkouts of git dependencies. Cloned again automatically on the next cargo build; needs a network connection and access to the repositories.'
+  },
+  'rustup-toolchains': {
+    level: 'unavailable',
+    text: 'Rust toolchains installed with rustup (rustc, cargo, the standard library). Until restored, cargo / rustc report that the toolchain is not installed and Rust projects cannot build. They can be downloaded again with rustup toolchain install (a few hundred MB each, network required); when a project pins a version in rust-toolchain.toml, rustup reinstalls it on first use.'
+  },
+  'go-mod': {
+    level: 'cache',
+    text: 'Downloaded Go module sources. Downloaded again automatically on the next go build / go mod download; network required. Projects that vendor their dependencies are not affected. Same effect as go clean -modcache.'
+  },
+  'go-build': {
+    level: 'cache',
+    text: 'The Go build cache. Rebuilt automatically on the next build, which is slower the first time. Same effect as go clean -cache.'
+  },
+  'nuget': {
+    level: 'cache',
+    text: 'Downloaded .NET NuGet packages. Restored automatically on the next dotnet restore / build; network required. Packages that come from a private local source need that source to still be available.'
+  },
+  'homebrew-cache': {
+    level: 'cache',
+    text: 'Installers downloaded by Homebrew. Installed software is not affected; the next brew install / upgrade downloads what it needs again.'
+  },
+  'konan': {
+    level: 'cache',
+    text: 'The Kotlin/Native compiler and its dependencies. The Gradle plugin downloads them again automatically on the next Kotlin/Native build (a few hundred MB, network required).'
+  },
+
+  // ---- Python 环境 ----
+  'pip-cache': {
+    level: 'cache',
+    text: 'Packages downloaded by pip, kept only to speed up repeated installs. Installed Python packages and virtual environments are not affected; the next pip install downloads what it needs again (slower the first time) and the cache directory is rebuilt automatically. Same effect as pip cache purge.'
+  },
+  'uv-cache': {
+    level: 'cache',
+    text: 'Packages and build artifacts downloaded by uv. Existing virtual environments are not affected; the next uv sync / uv pip install downloads and rebuilds what it needs, network required. Same effect as uv cache clean.'
+  },
+  'pyenv-versions': {
+    level: 'unavailable',
+    text: 'Python interpreters installed with pyenv. Until restored they cannot be used: projects pinned to such a version fail with "version not installed", and virtual environments created from them have a broken python link. They can be reinstalled with pyenv install <version>, but those virtual environments must be recreated.'
+  },
+  'miniconda-envs': {
+    level: 'data',
+    text: 'conda environments. Until restored they cannot be activated or used (the base environment is not affected), and Jupyter kernels or similar that point at them stop working. No tool rebuilds them: unless you have an environment.yml or an exported package list, what was installed in them can only be recovered by restoring.'
+  },
+  'anaconda-envs': {
+    level: 'data',
+    text: 'conda environments. Until restored they cannot be activated or used (the base environment is not affected), and Jupyter kernels or similar that point at them stop working. No tool rebuilds them: unless you have an environment.yml or an exported package list, what was installed in them can only be recovered by restoring.'
+  },
+  'virtualenvs': {
+    level: 'data',
+    text: 'Virtual environments created by virtualenvwrapper. Until restored they cannot be used with workon. No tool rebuilds them: unless you have an export such as requirements.txt, they can only be recovered by restoring.'
+  },
+
+  // ---- AI / 模型 ----
+  'ollama-models': {
+    level: 'data',
+    text: 'Local models you have downloaded or created. Until restored, ollama list is empty and these models cannot run. Models pulled from the official library can be pulled again with ollama pull (several GB each); models you created from your own weights cannot be pulled again and can only be restored.'
+  },
+  'huggingface': {
+    level: 'cache',
+    text: 'Models and snapshots downloaded from the Hugging Face Hub. Downloaded again automatically the next time a model is loaded (possibly several GB; network and access rights required).'
+  },
+  'torch': {
+    level: 'cache',
+    text: 'Pre-trained weights downloaded by torch.hub / torchvision. Downloaded again automatically on the next load; network required.'
+  },
+
+  // ---- 工具 ----
+  'jetbrains-cache': {
+    level: 'data',
+    text: 'Indexes and caches of all JetBrains IDEs, which also include Local History. Projects are re-indexed the next time they open (slower), and until the directory is restored Local History cannot recover uncommitted revisions. IDE settings, plugins and the projects themselves are not affected.'
+  }
+};
+
+const PRESET_IMPACT: Record<Lang, Record<RelocationPresetId, RelocationImpact>> = {
+  zh: PRESET_IMPACT_ZH,
+  en: PRESET_IMPACT_EN
+};
+
+/** 预设目录「搬走后的影响」；不是预设目录（id 为空）时返回 null */
+export function getPresetImpact(
+  id: RelocationPresetId | null | undefined,
+  lang: Lang
+): RelocationImpact | null {
+  if (!id) return null;
+  return PRESET_IMPACT[lang][id];
 }

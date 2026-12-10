@@ -9,6 +9,7 @@ import type {
   ProjectInfo,
   RelocateResult,
   RelocationPreset,
+  RelocationPresetId,
   RelocationProgress,
   RelocationRecord,
   RestoreResult,
@@ -155,7 +156,7 @@ export function App() {
   // 当前打开的腾挪对话框目标（路径 + 来源预设）；null 表示未打开
   const [relocateTarget, setRelocateTarget] = useState<{
     path: string;
-    presetId: string | null;
+    presetId: RelocationPresetId | null;
     irreplaceable: boolean;
   } | null>(null);
   // 当前打开的恢复对话框目标记录
@@ -1372,6 +1373,7 @@ export function App() {
             setView('settings');
           }}
           onDone={handleRelocateDone}
+          onSettled={() => setRelocationProgress(null)}
         />
       )}
 

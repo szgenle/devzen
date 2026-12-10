@@ -3137,8 +3137,11 @@ button.ghost-btn:hover:not(:disabled) {
   min-width: 520px;
   max-width: 640px;
 }
+/* 限高滚动：内容多时（影响说明 + 风险提示）标题和底部按钮保持可见 */
 .relocation-body {
   margin-bottom: 14px;
+  max-height: calc(100vh - 190px);
+  overflow-y: auto;
 }
 .relocation-checking {
   margin: 6px 0 0;
@@ -3217,4 +3220,70 @@ button.ghost-btn:hover:not(:disabled) {
 }
 .relocation-ack input {
   margin: 0;
+}
+
+/* 「搬走后的影响」说明块：左侧色条区分等级（纯缓存 / 恢复前不可用 / 含不可再生的数据） */
+.relocation-impact {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: 8px;
+}
+.relocation-impact.is-unavailable {
+  border-left-color: var(--warning);
+}
+.relocation-impact.is-data {
+  border-left-color: var(--danger);
+}
+/* 选择器带上 .relocation-impact 以盖过 .modal p 的默认外边距和颜色 */
+.relocation-impact p {
+  margin: 0;
+}
+.relocation-impact-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.relocation-impact-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.relocation-impact .relocation-impact-text {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text);
+}
+.relocation-impact .relocation-impact-note {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+/* 影响等级标签：对话框说明块与冷区页预设卡片共用 */
+.relocation-impact-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--tag-bg);
+  vertical-align: middle;
+}
+.relocation-impact-head .relocation-impact-tag {
+  margin-left: 0;
+}
+.relocation-impact-tag.is-cache {
+  color: var(--text-muted);
+}
+.relocation-impact-tag.is-unavailable {
+  color: var(--warning);
+}
+.relocation-impact-tag.is-data {
+  color: var(--danger);
 }

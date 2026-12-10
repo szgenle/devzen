@@ -24,7 +24,7 @@ import type {
 import * as relocationStore from './relocation-store.js';
 import * as settingsStore from './settings-store.js';
 import { getVolumeInfo, isNativeFileSystem } from './volume-info.js';
-import { PRESET_DEFS, presetPath } from './relocation-presets.js';
+import { PRESET_DEFS, presetOwnsPath, resolvePresetPath } from './relocation-presets.js';
 import { ensureInsideAllowedRoot } from './path-safety.js';
 import { clearReadonlyRecursive } from './cleaner.js';
 
@@ -951,8 +951,9 @@ async function relocateInner(
   // 副本旁留一份记录；主盘索引丢失时拿着外接盘也能手工找回原路径
   await writeSidecar(sidecarPath, record, mode === 'raw' ? manifest : undefined).catch(() => undefined);
 
-  // 3) 副本已就位并通过回读校验 → 删除源目录
-  emit({ id, phase: 'verify', bytesProcessed: scan.sizeBytes, bytesTotal: scan.sizeBytes });
+  // 3) 副本已就位并通过回读校验 → 删除源目录。fs.rm 没有进度回调，单独给一个 remove 阶段
+  //    （不确定进度），避免大目录删得久时界面一直停在「校验 100%」
+  emit({ id, phase: 'remove', bytesProcessed: scan.sizeBytes, bytesTotal: 0 });
   const rm = await removePath(source);
   const stored = await relocationStore.upsert(record);
   await relocationStore.mirrorTo(storageRoot, stored);
@@ -1144,6 +1145,8 @@ async function restoreInner(
     await relocationStore.mirrorTo(record.storageRoot, stored);
     return { success: true, path: target, keptCopy: true };
   }
+  // raw 副本是整棵目录树，删除可能耗时；与删源一样给一个 remove 阶段
+  emit({ id, phase: 'remove', bytesProcessed: record.sizeBytes, bytesTotal: 0 });
   const rm = await removeCopyFiles(record);
   if (rm) {
     const stored = await relocationStore.upsert({ ...record, restoredAt: now });
@@ -1239,16 +1242,25 @@ export async function listRelocationPresets(): Promise<RelocationPreset[]> {
   const records = await listRecords();
   return Promise.all(
     PRESET_DEFS.map(async (def) => {
-      const p = presetPath(def, home);
+      const current = await resolvePresetPath(def, home);
+      // 目录已被腾挪时不在磁盘上，按预设路径规则从记录里认出来，并展示记录里的原路径。
+      // 固定路径的预设以记录为准（工具又把目录建出来也显示「已腾挪」）；
+      // 通配预设（目录名带版本号）磁盘上还有新版本目录时优先展示它，不被旧版本的记录挡住。
+      const hit =
+        current && def.rel.endsWith('*')
+          ? undefined
+          : records.find(
+              (r) =>
+                (r.status === 'available' || r.status === 'diskOffline') &&
+                presetOwnsPath(def, home, r.originalPath, samePath)
+            );
       return {
         id: def.id,
         label: def.label,
         category: def.category,
-        path: p,
-        exists: await isDir(p),
-        relocated: records.some(
-          (r) => samePath(r.originalPath, p) && (r.status === 'available' || r.status === 'diskOffline')
-        ),
+        path: hit?.originalPath ?? current ?? path.join(home, ...def.rel.split('/')),
+        exists: !hit && current != null,
+        relocated: Boolean(hit),
         irreplaceable: Boolean(def.irreplaceable)
       };
     })

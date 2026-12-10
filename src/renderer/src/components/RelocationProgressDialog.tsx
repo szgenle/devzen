@@ -15,13 +15,15 @@ const PHASE_KEY: Record<RelocationProgress['phase'], string> = {
   scan: 'relocationPhaseScan',
   transfer: 'relocationPhaseTransfer',
   verify: 'relocationPhaseVerify',
-  restore: 'relocationPhaseRestore'
+  restore: 'relocationPhaseRestore',
+  remove: 'relocationPhaseRemoveSource'
 };
 
 /**
  * 腾挪 / 恢复进度对话框：与 BundleProgressDialog 一样 >3s 才显示，避免短任务闪烁。
  * 计时以任务 id 为锚点——同一任务内的后续进度更新不会重置 3s 计时。
- * scan 阶段总量未知（bytesTotal 为 0）时退化为不确定进度，只显示阶段文案与已统计体积。
+ * scan / remove 阶段总量未知（bytesTotal 为 0）时退化为不确定进度，只显示阶段文案与字节数。
+ * remove 阶段删的东西随任务而定：腾挪删的是原目录，恢复删的是冷区副本。
  */
 export function RelocationProgressDialog({ progress, mode, t }: Props) {
   const [visible, setVisible] = useState(false);
@@ -43,7 +45,10 @@ export function RelocationProgressDialog({ progress, mode, t }: Props) {
       ? Math.min(100, Math.round((progress.bytesProcessed / progress.bytesTotal) * 100))
       : null;
   const title = mode === 'relocate' ? t.relocationProgressTitle : t.relocationProgressRestoreTitle;
-  const phaseText = t[PHASE_KEY[progress.phase]];
+  const phaseText =
+    progress.phase === 'remove' && mode === 'restore'
+      ? t.relocationPhaseRemoveCopy
+      : t[PHASE_KEY[progress.phase]];
   const bytesText =
     percent != null
       ? t.bundleProgressBytes
