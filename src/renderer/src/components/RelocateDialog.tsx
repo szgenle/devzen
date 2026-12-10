@@ -28,7 +28,8 @@ const PREFLIGHT_DEBOUNCE_MS = 400;
 
 /**
  * 腾挪对话框：
- *  1. 源目录 + 存储形态（tar 默认 / raw）；路径或模式变化后防抖调用 relocationPreflight
+ *  1. 源目录 + 存储形态（tar 默认 / raw）；路径或模式变化后防抖调用 relocationPreflight，
+ *     并可在 Finder 中查看源目录以便实际核查
  *  2. 展示体积、条目数、冷区卷信息与风险提示；有提示时须勾选「我已了解风险」
  *  3. 空间不足 / 预检失败 / 冷区未设置时禁止提交
  *  4. 执行 relocate；失败信息直接打印在弹窗内，成功后回调 onDone
@@ -106,10 +107,17 @@ export function RelocateDialog({
     preflight != null &&
     !preflight.insufficientSpace &&
     (!needAck || ack);
+  // 目录经预检确认存在后才允许在 Finder 中定位：revealInFinder 对不存在的路径是静默无反应
+  const canReveal = !running && preflight != null;
 
   const pickDir = async () => {
     const dir = await window.devzen.pickDir(t.relocateDialogTitle);
     if (dir) setSourcePath(dir);
+  };
+
+  const revealSource = () => {
+    const p = sourcePath.trim();
+    if (p) window.devzen.revealInFinder(p);
   };
 
   const run = async () => {
@@ -159,6 +167,14 @@ export function RelocateDialog({
               <div className="restore-bundle-actions-row">
                 <button className="link-btn" onClick={pickDir} disabled={running}>
                   {t.relocatePickDir}
+                </button>
+                <button
+                  className="link-btn"
+                  onClick={revealSource}
+                  disabled={!canReveal}
+                  title={t.relocateReveal}
+                >
+                  {t.relocateReveal}
                 </button>
               </div>
             </div>
