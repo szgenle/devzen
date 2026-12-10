@@ -28,7 +28,7 @@ function normalizeForCompare(p: string): string {
 }
 
 /** target 是否严格位于 base 之下，或与 base 完全相同 */
-function isInsideOrEqual(target: string, base: string): boolean {
+export function isInsideOrEqual(target: string, base: string): boolean {
   const t = normalizeForCompare(target);
   const b = normalizeForCompare(base);
   if (t === b) return true;

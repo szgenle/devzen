@@ -1,15 +1,22 @@
 import { useEffect, useState } from 'react';
+import type { AppSettings, BundleRecord } from '@shared/types';
 import type { ThemeMode, Lang } from '../utils/preferences';
 import type { Messages } from '../utils/i18n';
-import { ipcErrorMessage } from '../utils/format';
+import { ipcErrorMessage, isPathInside } from '../utils/format';
 
 interface Props {
   theme: ThemeMode;
   lang: Lang;
   t: Messages;
+  /** 当前冷备包列表：用于统计「不在备份目录内」的旧包，决定是否显示迁移入口 */
+  bundles: BundleRecord[];
   onThemeChange: (mode: ThemeMode) => void;
   onLangChange: (lang: Lang) => void;
   onBack: () => void;
+  /** 切换备份目录（App 负责询问是否搬移旧包、推进度与刷新列表），返回更新后的 settings */
+  onChangeBackupDir: (dir: string) => Promise<AppSettings>;
+  /** 把不在当前备份目录内的冷备包迁入指定目录（进度、摘要与列表刷新都由 App 负责） */
+  onMigrateBundles: (dir: string) => Promise<void>;
 }
 
 /**
@@ -17,9 +24,22 @@ interface Props {
  * 当前提供主题、语言、冷备包备份目录、冷区目录四项设置。
  *
  * 两个目录字段独立从主进程 settings.json 加载与持久化，与主题/语言（localStorage）解耦。
+ * 切换备份目录时若有旧包不在新目录内，由 App 询问是否一并搬移；此处另给一个常驻的迁移入口。
  */
-export function SettingsScreen({ theme, lang, t, onThemeChange, onLangChange, onBack }: Props) {
+export function SettingsScreen({
+  theme,
+  lang,
+  t,
+  bundles,
+  onThemeChange,
+  onLangChange,
+  onBack,
+  onChangeBackupDir,
+  onMigrateBundles
+}: Props) {
   const [backupDir, setBackupDir] = useState<string | null>(null);
+  // 正在把旧冷备包迁入当前目录：期间禁用目录相关按钮
+  const [migrating, setMigrating] = useState(false);
   // 冷区目录及其可达性（外接盘未连接时提示但不阻止保存）
   const [coldDir, setColdDir] = useState<string | null>(null);
   const [coldReachable, setColdReachable] = useState<boolean | null>(null);
@@ -51,9 +71,31 @@ export function SettingsScreen({ theme, lang, t, onThemeChange, onLangChange, on
   const pickBackupDir = async () => {
     const dir = await window.devzen.pickBackupDir();
     if (!dir) return;
-    const next = await window.devzen.setBackupDir(dir);
-    setBackupDir(next.backupDir);
+    try {
+      const next = await onChangeBackupDir(dir);
+      setBackupDir(next.backupDir);
+    } catch (e) {
+      alert(ipcErrorMessage(e));
+    }
   };
+
+  /** 把之前留在旧目录（或上次迁移失败）的冷备包迁入当前目录 */
+  const migrateOld = async () => {
+    if (!backupDir) return;
+    setMigrating(true);
+    try {
+      await onMigrateBundles(backupDir);
+    } catch (e) {
+      alert(ipcErrorMessage(e));
+    } finally {
+      setMigrating(false);
+    }
+  };
+
+  // 不在当前备份目录内的旧包（含文件已不存在的）：它们仍可用，但可以一键迁入
+  const outsideCount = backupDir
+    ? bundles.filter((b) => !isPathInside(b.bundlePath, backupDir)).length
+    : 0;
 
   const reveal = () => {
     if (backupDir) window.devzen.revealInFinder(backupDir);
@@ -142,15 +184,23 @@ export function SettingsScreen({ theme, lang, t, onThemeChange, onLangChange, on
                   className="link-btn"
                   onClick={reveal}
                   title={t.bundleSettingsReveal}
+                  disabled={migrating}
                 >
                   {t.reveal}
                 </button>
               )}
-              <button className="settings-option" onClick={pickBackupDir}>
+              <button className="settings-option" onClick={pickBackupDir} disabled={migrating}>
                 {backupDir ? t.bundleSettingsChange : t.bundleSettingsPick}
               </button>
             </div>
           </div>
+          {backupDir && outsideCount > 0 && (
+            <div className="settings-desc muted">
+              <button className="link-btn" onClick={migrateOld} disabled={migrating}>
+                {t.bundleSettingsMigrateBtn.replace('{count}', String(outsideCount))}
+              </button>
+            </div>
+          )}
           <div className="warn-block warn-soft">{t.bundleSettingsWarn}</div>
         </section>
 

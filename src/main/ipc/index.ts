@@ -25,6 +25,7 @@ import {
   bundleAndRemove,
   deleteBundle,
   listBundles,
+  migrateBundles,
   restoreBundle,
   verifyBundle
 } from '../core/bundler.js';
@@ -198,6 +199,18 @@ export function registerIpcHandlers(): void {
       throw new Error('备份目录不能为空');
     }
     return setBackupDir(dir);
+  });
+
+  // 只改配置、不动文件。旧冷备包是否搬入新目录由用户在设置页确认后单独调本通道；
+  // 先改配置再迁移：任一时刻每条记录都指向真实位置
+  ipcMain.handle(IpcChannels.MigrateBundles, async (event, targetDir: string) => {
+    if (typeof targetDir !== 'string' || !targetDir.trim()) {
+      throw new Error('备份目录不能为空');
+    }
+    const sender = event.sender;
+    return migrateBundles(targetDir, (p: BundleProgress) => {
+      if (!sender.isDestroyed()) sender.send(IpcChannels.BundleProgress, p);
+    });
   });
 
   ipcMain.handle(IpcChannels.PickBackupDir, async (event) => {

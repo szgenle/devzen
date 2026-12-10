@@ -6,7 +6,7 @@ import { formatBytes } from '../utils/format';
 interface Props {
   /** 当前进度；null 表示尚未开始 / 已结束 */
   progress: BundleProgress | null;
-  /** 模式：bundle 显示「正在压缩」title；restore 显示「正在恢复」 */
+  /** 模式：bundle 显示「正在压缩」title；restore 显示「正在恢复」。迁移不在此列，它按事件自带的 phase 取标题 */
   phase: 'bundle' | 'restore';
   t: Messages;
 }
@@ -37,7 +37,13 @@ export function BundleProgressDialog({ progress, phase, t }: Props) {
       ? Math.min(100, Math.round((progress.bytesProcessed / progress.bytesTotal) * 100))
       : null;
 
-  const title = phase === 'bundle' ? t.bundleProgressTitle : t.bundleProgressRestoreTitle;
+  // 迁移由设置页触发，App 侧的 bundlePhase 不参与，只认事件自带的 phase
+  const title =
+    progress.phase === 'migrate'
+      ? t.bundleProgressMigrateTitle
+      : phase === 'bundle'
+        ? t.bundleProgressTitle
+        : t.bundleProgressRestoreTitle;
 
   return (
     <div className="modal-mask">

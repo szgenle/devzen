@@ -1896,10 +1896,14 @@ button.ghost-btn:hover:not(:disabled) {
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
-.settings-option:hover {
+.settings-option:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--border-strong);
   color: var(--text);
+}
+.settings-option:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .settings-option.active {
   background: var(--accent);

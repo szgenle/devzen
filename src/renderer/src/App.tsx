@@ -36,7 +36,7 @@ import { RelocateDialog } from './components/RelocateDialog';
 import { RestoreRelocationDialog } from './components/RestoreRelocationDialog';
 import { RelocationProgressDialog } from './components/RelocationProgressDialog';
 import { FilterBar, EMPTY_FILTER, applyFilter, isFilterActive, type FilterState } from './components/FilterBar';
-import { formatBytes, ipcErrorMessage } from './utils/format';
+import { formatBytes, ipcErrorMessage, isPathInside } from './utils/format';
 import {
   loadHistory,
   upsertHistoryEntry,
@@ -907,6 +907,71 @@ export function App() {
     [t.bundleVerifyOk, t.bundleVerifyFail]
   );
 
+  /**
+   * 把不在 dir 内的冷备包迁入 dir。每条记录在主进程独立事务；这里负责进度状态的建立与清空、
+   * 结果摘要与列表刷新。进度契约：主进程没有「结束」事件，所有路径都必须显式清空。
+   */
+  const handleMigrateBundles = useCallback(
+    async (dir: string) => {
+      setBundleProgress({
+        id: 'migrate',
+        phase: 'migrate',
+        bytesProcessed: 0,
+        bytesTotal: 0
+      });
+      try {
+        const r = await window.devzen.migrateBundles(dir);
+        // 先收进度框再弹摘要：alert 是阻塞的，不能让进度框压在下面等着
+        setBundleProgress(null);
+        setBundles(await window.devzen.listBundles());
+        const lines = [
+          t.bundleSettingsMigrateDone
+            .replace('{moved}', String(r.moved))
+            .replace('{repointed}', String(r.repointed))
+            .replace('{skipped}', String(r.skipped))
+        ];
+        for (const f of r.failed) {
+          lines.push(
+            t.bundleSettingsMigrateFailedItem.replace('{name}', f.name).replace('{err}', f.error)
+          );
+        }
+        alert(lines.join('\n'));
+      } catch (e) {
+        setBundleProgress(null);
+        alert(t.bundleSettingsMigrateFailed.replace('{err}', ipcErrorMessage(e)));
+      }
+    },
+    [
+      t.bundleSettingsMigrateDone,
+      t.bundleSettingsMigrateFailedItem,
+      t.bundleSettingsMigrateFailed
+    ]
+  );
+
+  /**
+   * 切换备份目录：有冷备包不在新目录内时询问是否一并搬移。
+   * 先改配置再迁移：迁移中途失败时每条记录仍指向各自真实位置，不会出现「文件在新目录、配置指旧目录」。
+   */
+  const handleChangeBackupDir = useCallback(
+    async (dir: string) => {
+      const outside = bundles.filter((b) => !isPathInside(b.bundlePath, dir));
+      let doMigrate = false;
+      if (outside.length > 0) {
+        const size = outside.reduce((sum, b) => sum + b.sizeBytes, 0);
+        doMigrate = window.confirm(
+          t.bundleSettingsMigrateConfirm
+            .replace('{count}', String(outside.length))
+            .replace('{size}', formatBytes(size))
+        );
+      }
+      const next = await window.devzen.setBackupDir(dir);
+      setSettings(next);
+      if (doMigrate) await handleMigrateBundles(dir);
+      return next;
+    },
+    [bundles, t.bundleSettingsMigrateConfirm, handleMigrateBundles]
+  );
+
   // ---------------- 冷区腾挪 handler ----------------
   /** 权限类错误（EPERM / EACCES）在 macOS 上附带「完全磁盘访问」引导，其余直接 alert */
   const alertWithPermHint = useCallback(
@@ -1158,9 +1223,12 @@ export function App() {
           theme={prefs.theme}
           lang={prefs.lang}
           t={t}
+          bundles={bundles}
           onThemeChange={handleThemeChange}
           onLangChange={handleLangChange}
           onBack={handleBackFromSettings}
+          onChangeBackupDir={handleChangeBackupDir}
+          onMigrateBundles={handleMigrateBundles}
         />
       )}
 

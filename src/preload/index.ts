@@ -12,6 +12,7 @@ import type {
   ColdStorageInfo,
   DevZenAPI,
   HistoryEntry,
+  MigrateBundlesResult,
   ProjectDetail,
   ProjectDirtyInfo,
   ProjectInfo,
@@ -131,6 +132,9 @@ const api: DevZenAPI = {
 
   deleteBundle: (bundleId: string) =>
     ipcRenderer.invoke(IpcChannels.DeleteBundle, bundleId) as Promise<void>,
+
+  migrateBundles: (targetDir: string) =>
+    ipcRenderer.invoke(IpcChannels.MigrateBundles, targetDir) as Promise<MigrateBundlesResult>,
 
   onBundleProgress: (cb: (p: BundleProgress) => void) => {
     const listener = (_e: unknown, payload: BundleProgress) => cb(payload);

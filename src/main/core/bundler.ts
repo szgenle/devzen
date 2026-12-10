@@ -4,6 +4,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
+import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
 import { app } from 'electron';
 import * as tar from 'tar';
 import type {
@@ -11,12 +13,13 @@ import type {
   BundleProgress,
   BundleRecord,
   BundleResult,
+  MigrateBundlesResult,
   RestoreBundleResult
 } from '@shared/types';
 import * as archiveStore from './archive-store.js';
 import { ARCHIVED_GIT_DIR_NAME } from './archiver.js';
 import * as bundleStore from './bundle-store.js';
-import { ensureInsideAllowedRoot } from './path-safety.js';
+import { ensureInsideAllowedRoot, isInsideOrEqual } from './path-safety.js';
 
 const execAsync = promisify(exec);
 
@@ -642,4 +645,161 @@ export async function listBundles(): Promise<BundleRecord[]> {
     })
   );
   return list;
+}
+
+// ---------------- 切换备份目录：迁入旧冷备包 ----------------
+
+/** 迁移进度事件的 id（迁移是整批操作，没有单条记录 id，固定用它标识） */
+const MIGRATE_OP_ID = 'migrate';
+
+/** 流式复制单个文件（跨卷搬移用）；onBytes 回调给出累计已写字节数 */
+async function copyFileWithProgress(
+  src: string,
+  dst: string,
+  onBytes: (bytes: number) => void
+): Promise<void> {
+  let bytes = 0;
+  const counter = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      bytes += chunk.length;
+      onBytes(bytes);
+      callback(null, chunk);
+    }
+  });
+  await pipeline(createReadStream(src), counter, createWriteStream(dst));
+}
+
+/**
+ * 把所有不在 targetDir 内的冷备包迁入 targetDir（切换备份目录后调用）。
+ *
+ * 每条记录独立事务，一条失败不影响其他：
+ *  1. 目标已有同名文件：sha256 与记录一致 → 只改记录（重新关联；源若仍在则一并清掉）；
+ *     不一致 → 失败，绝不覆盖
+ *  2. 源存在：同卷 rename（瞬时、不改字节）；跨卷 EXDEV → 流式复制到 .tmp → 重读 .tmp 算 sha256
+ *     比对记录 → 改名为最终文件 → 删源 → 改记录
+ *  3. 源不存在且目标无同名：跳过
+ * 任一步失败：删 .tmp、源保持原样、记录不变；重新运行即可修复。
+ */
+export async function migrateBundles(
+  targetDir: string,
+  emit: ProgressEmitter
+): Promise<MigrateBundlesResult> {
+  ensureInsideAllowedRoot(targetDir, '备份目录');
+  await fs.mkdir(targetDir, { recursive: true });
+
+  const result: MigrateBundlesResult = {
+    targetDir,
+    moved: 0,
+    repointed: 0,
+    skipped: 0,
+    failed: []
+  };
+
+  const pending = (await bundleStore.listAll()).filter(
+    (r) => !isInsideOrEqual(r.bundlePath, targetDir)
+  );
+  if (pending.length === 0) return result;
+
+  const bytesTotal = pending.reduce((sum, r) => sum + r.sizeBytes, 0);
+  let bytesProcessed = 0;
+  /** bytesTotal 传 0 表示「正在做没有字节进度的步骤」（校验 / 重新关联），进度条退化为不确定 */
+  const report = (currentEntry: string, bytesTotalNow = bytesTotal) =>
+    emit({
+      id: MIGRATE_OP_ID,
+      phase: 'migrate',
+      bytesProcessed,
+      bytesTotal: bytesTotalNow,
+      currentEntry
+    });
+
+  for (const r of pending) {
+    const fileName = path.basename(r.bundlePath);
+    const finalPath = path.join(targetDir, fileName);
+    // bundleExists 是列表渲染时的运行时字段，不能随 upsert 落盘
+    const record: BundleRecord = { ...r };
+    delete record.bundleExists;
+    const fail = (error: string) => {
+      result.failed.push({ name: fileName, error });
+    };
+
+    try {
+      const srcExists = await pathExists(r.bundlePath);
+      const dstExists = await pathExists(finalPath);
+
+      if (dstExists) {
+        // 1) 目标已有同名文件：只接受内容一致的（用户可能已手动搬过来），否则绝不覆盖
+        report(fileName, 0);
+        const sha = await fileSha256(finalPath);
+        if (sha !== r.sha256) {
+          fail('新目录已存在同名文件且内容不同，未覆盖');
+        } else {
+          await bundleStore.upsert({ ...record, bundlePath: finalPath });
+          result.repointed++;
+          // 用户选的是搬移：目标已校验一致，源若还在（先前手动复制过）一并清掉；清不掉也不影响结果
+          if (srcExists) await safeRm(r.bundlePath);
+        }
+      } else if (!srcExists) {
+        // 2) 源已不在、目标也没有：无从搬起
+        result.skipped++;
+      } else {
+        // 3) 搬移：同卷 rename 优先；跨卷退化为 复制 → 重读校验 → 改名
+        report(fileName);
+        let renamed = false;
+        try {
+          await fs.rename(r.bundlePath, finalPath);
+          renamed = true;
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+        }
+
+        if (!renamed) {
+          const tmpPath = `${finalPath}.tmp`;
+          let lastEmit = 0;
+          try {
+            await copyFileWithProgress(r.bundlePath, tmpPath, (bytes) => {
+              // 100ms 节流：大文件逐 chunk 发 IPC 会淹没渲染层，与 restoreBundle 同一策略
+              const now = Date.now();
+              if (now - lastEmit < 100) return;
+              lastEmit = now;
+              emit({
+                id: MIGRATE_OP_ID,
+                phase: 'migrate',
+                bytesProcessed: bytesProcessed + bytes,
+                bytesTotal,
+                currentEntry: fileName
+              });
+            });
+            // 写盘后重读一遍再比对，与 bundleAndRemove 的二次校验同一标准
+            report(fileName, 0);
+            const sha = await fileSha256(tmpPath);
+            if (sha !== r.sha256) {
+              throw new Error('复制后 sha256 校验失败，源文件已保留');
+            }
+            await fs.rename(tmpPath, finalPath);
+          } catch (e) {
+            await safeRm(tmpPath);
+            throw e;
+          }
+          try {
+            await fs.rm(r.bundlePath, { force: true });
+          } catch (e) {
+            throw new Error(
+              `新目录已有校验通过的副本，但删除旧文件失败：${(e as Error).message}（记录仍指向旧文件，重新迁移可修复）`
+            );
+          }
+        }
+
+        await bundleStore.upsert({ ...record, bundlePath: finalPath });
+        result.moved++;
+      }
+    } catch (e) {
+      fail((e as Error).message);
+    }
+
+    // 不论成败都推进总进度；失败项在摘要里逐条列出
+    bytesProcessed += r.sizeBytes;
+    report(fileName);
+  }
+
+  return result;
 }

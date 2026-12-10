@@ -32,6 +32,7 @@ export const IpcChannels = {
   VerifyBundle: 'devzen:verifyBundle',
   RestoreBundle: 'devzen:restoreBundle',
   DeleteBundle: 'devzen:deleteBundle',
+  MigrateBundles: 'devzen:migrateBundles',
   BundleProgress: 'devzen:bundleProgress',
   // 冷区腾挪（relocation）
   GetColdStorageInfo: 'devzen:getColdStorageInfo',

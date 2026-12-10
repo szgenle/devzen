@@ -300,6 +300,13 @@ const zh: Record<string, string> = {
   bundleSettingsReveal: '在文件管理器中打开',
   bundleSettingsWarn: '备份包含 .env 等当地配置与源码，请勿上传到公共云盘。',
   bundleSettingsDefaultHint: '推荐默认路径：',
+  bundleSettingsMigrateConfirm:
+    '切换备份目录并搬移旧冷备包？\n\n有 {count} 个冷备包（{size}）不在新目录内。\n\n· 确定：复制到新目录 → sha256 校验 → 删除旧文件（跨盘时较慢）\n· 取消：只切换目录，旧包留在原处，仍可正常校验与恢复',
+  bundleSettingsMigrateBtn: '迁移 {count} 个旧冷备包到此目录',
+  bundleSettingsMigrateDone:
+    '迁移完成：搬移 {moved} 个，重新关联 {repointed} 个，跳过 {skipped} 个（文件已不存在）',
+  bundleSettingsMigrateFailedItem: '· {name}：{err}',
+  bundleSettingsMigrateFailed: '迁移失败：{err}',
   bundleBtn: '压缩为冷备包',
   bundleBtnTitle: '把已归档项目压缩为 .tar.gz 冷备包，供事后一键恢复',
   bundleBtnDisabledNoBackupDir: '请先在首选项中设置备份目录',
@@ -312,6 +319,7 @@ const zh: Record<string, string> = {
   bundleAndRemoveFailed: '操作失败：{err}',
   bundleProgressTitle: '正在压缩为冷备包…',
   bundleProgressRestoreTitle: '正在从冷备包恢复…',
+  bundleProgressMigrateTitle: '正在迁移冷备包…',
   bundleProgressBytes: '{processed} / {total}',
   bundleProgressEntry: '当前：{path}',
   bundleSuccess: '冷备包生成完成',
@@ -720,6 +728,13 @@ const en: Record<string, string> = {
   bundleSettingsReveal: 'Reveal in file manager',
   bundleSettingsWarn: 'Bundles include .env and source code. Do NOT upload to public clouds.',
   bundleSettingsDefaultHint: 'Suggested: ',
+  bundleSettingsMigrateConfirm:
+    'Switch the backup directory and move existing bundles?\n\n{count} bundle(s) ({size}) are not inside the new directory.\n\n· OK: copy to the new directory → verify sha256 → delete the old files (slower across disks)\n· Cancel: only switch the directory. Old bundles stay where they are and remain fully usable.',
+  bundleSettingsMigrateBtn: 'Move {count} old bundle(s) into this directory',
+  bundleSettingsMigrateDone:
+    'Migration finished: {moved} moved, {repointed} re-linked, {skipped} skipped (file missing).',
+  bundleSettingsMigrateFailedItem: '· {name}: {err}',
+  bundleSettingsMigrateFailed: 'Migration failed: {err}',
   bundleBtn: 'Bundle',
   bundleBtnTitle: 'Compress this archived project into a .tar.gz cold backup for one-click restore later',
   bundleBtnDisabledNoBackupDir: 'Set the backup directory in Preferences first',
@@ -732,6 +747,7 @@ const en: Record<string, string> = {
   bundleAndRemoveFailed: 'Failed: {err}',
   bundleProgressTitle: 'Bundling…',
   bundleProgressRestoreTitle: 'Restoring from bundle…',
+  bundleProgressMigrateTitle: 'Moving bundles…',
   bundleProgressBytes: '{processed} / {total}',
   bundleProgressEntry: 'Current: {path}',
   bundleSuccess: 'Bundle created',

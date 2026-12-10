@@ -49,6 +49,16 @@ export function shortenPath(p: string, max = 60): string {
   return `${head}…${tail}`;
 }
 
+/**
+ * 渲染层的「文件是否位于目录内」判断（不依赖 Node path）：
+ * 统一斜杠、去掉目录尾部斜杠后做前缀匹配。只用于 UI 计数与提示，真正的边界校验在主进程。
+ */
+export function isPathInside(file: string, dir: string): boolean {
+  const f = file.replace(/\\/g, '/');
+  const d = dir.replace(/\\/g, '/').replace(/\/+$/, '');
+  return f.startsWith(`${d}/`);
+}
+
 /** 提取 IPC 抛出的错误信息：剥掉 Electron 的 "Error invoking remote method 'X': Error: " 前缀 */
 export function ipcErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);

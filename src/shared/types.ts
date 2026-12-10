@@ -226,12 +226,12 @@ export interface BundleRecord {
   bundleExists?: boolean;
 }
 
-/** 打包/解包过程的进度事件 */
+/** 打包/解包/迁移过程的进度事件 */
 export interface BundleProgress {
-  /** 操作 id（与 BundleRecord.id 一致；解包时为 bundle id） */
+  /** 操作 id（压缩时为归档路径，解包时为 bundle id；迁移时固定为 'migrate'） */
   id: string;
-  /** 'bundle' = 正在压缩；'restore' = 正在解压恢复 */
-  phase: 'bundle' | 'restore';
+  /** 'bundle' = 正在压缩；'restore' = 正在解压恢复；'migrate' = 正在迁入新的备份目录 */
+  phase: 'bundle' | 'restore' | 'migrate';
   /** 已处理字节数 */
   bytesProcessed: number;
   /** 总字节数（压缩时为源文件总大小，解压时为 bundle 大小） */
@@ -257,6 +257,20 @@ export interface RestoreBundleResult {
   /** 后续建议执行的命令（npm install / cargo build 等） */
   followUpHints: string[];
   error?: string;
+}
+
+/** 冷备包迁移结果：对「不在目标目录内」的记录逐条处理后的分类计数 */
+export interface MigrateBundlesResult {
+  /** 目标备份目录 */
+  targetDir: string;
+  /** 实际搬移（同卷 rename，或跨卷 复制 → 二次校验 → 删源）的条数 */
+  moved: number;
+  /** 目标目录已有同名且 sha256 一致的文件，仅把记录改指向新目录的条数 */
+  repointed: number;
+  /** 源文件已不存在、目标也没有同名，无从处理的条数 */
+  skipped: number;
+  /** 逐条失败原因（对应记录保持不变，可重新迁移修复） */
+  failed: { name: string; error: string }[];
 }
 
 /** ---------------- 冷区腾挪（relocation） ---------------- */
@@ -565,7 +579,9 @@ export interface DevZenAPI {
   restoreBundle(bundleId: string, targetDir: string): Promise<RestoreBundleResult>;
   /** 删除冷备包（删除 .tar.gz 文件 + 索引条目） */
   deleteBundle(bundleId: string): Promise<void>;
-  /** 订阅打包/解包进度（返回取消函数） */
+  /** 把不在 targetDir 内的冷备包迁入 targetDir（每条记录独立事务；进度走 onBundleProgress） */
+  migrateBundles(targetDir: string): Promise<MigrateBundlesResult>;
+  /** 订阅打包/解包/迁移进度（返回取消函数） */
   onBundleProgress(cb: (p: BundleProgress) => void): () => void;
 
   // ---------------- 冷区腾挪（relocation） ----------------
