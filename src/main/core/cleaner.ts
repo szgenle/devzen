@@ -58,10 +58,11 @@ function toLongPath(p: string): string {
 }
 
 /**
- * Windows 下递归清除只读属性，避免 EPERM。
+ * 递归清除只读属性，避免 EPERM。
  * 仅在首次 rm 失败后调用，避免对大目录无谓开销。
+ * 导出给 relocator 复用：腾挪删源目录 / 删冷区副本时走同一套处理。
  */
-async function clearReadonlyRecursive(dir: string): Promise<void> {
+export async function clearReadonlyRecursive(dir: string): Promise<void> {
   let entries: import('node:fs').Dirent[];
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });

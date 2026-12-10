@@ -5,7 +5,12 @@ import type {
   BundleProgress,
   BundleRecord,
   CleanResult,
+  ColdStorageInfo,
   ProjectInfo,
+  RelocateResult,
+  RelocationPreset,
+  RelocationProgress,
+  RelocationRecord,
   RestoreResult,
   ScanProgress
 } from '@shared/types';
@@ -25,8 +30,12 @@ import { RestoreBundleDialog } from './components/RestoreBundleDialog';
 import { DuplicateCompare } from './components/DuplicateCompare';
 import { ArchivesScreen } from './components/ArchivesScreen';
 import { SettingsScreen } from './components/SettingsScreen';
+import { ColdStorageScreen } from './components/ColdStorageScreen';
+import { RelocateDialog } from './components/RelocateDialog';
+import { RestoreRelocationDialog } from './components/RestoreRelocationDialog';
+import { RelocationProgressDialog } from './components/RelocationProgressDialog';
 import { FilterBar, EMPTY_FILTER, applyFilter, isFilterActive, type FilterState } from './components/FilterBar';
-import { formatBytes } from './utils/format';
+import { formatBytes, ipcErrorMessage } from './utils/format';
 import {
   loadHistory,
   upsertHistoryEntry,
@@ -61,7 +70,7 @@ import {
 import { setRecentEditor, setRecentTerminal } from './utils/launchApps';
 import { getMessages } from './utils/i18n';
 
-type View = 'home' | 'scanning' | 'results' | 'settings' | 'archives';
+type View = 'home' | 'scanning' | 'results' | 'settings' | 'archives' | 'cold';
 export type ViewMode = 'list' | 'card';
 
 const VIEW_MODE_KEY = 'devzen.viewMode.v1';
@@ -123,8 +132,8 @@ export function App() {
   const [compareGroupId, setCompareGroupId] = useState<string | null>(null);
 
   // ---------------- 冷备包（bundle） ----------------
-  // 备份设置：最重要的是 backupDir 是否设置
-  const [settings, setSettings] = useState<AppSettings>({ backupDir: null });
+  // 备份设置：最重要的是 backupDir / coldStorageDir 是否设置
+  const [settings, setSettings] = useState<AppSettings>({ backupDir: null, coldStorageDir: null });
   // 冷备包列表
   const [bundles, setBundles] = useState<BundleRecord[]>([]);
   // 正在压缩中的归档路径，用于禁用按钮
@@ -135,6 +144,43 @@ export function App() {
   // 当前打开的恢复对话框目标 bundle
   const [restoreBundleTarget, setRestoreBundleTarget] = useState<BundleRecord | null>(null);
   const [restoreBundleBusy, setRestoreBundleBusy] = useState(false);
+
+  // ---------------- 冷区腾挪（relocation） ----------------
+  // 冷区条目清单（由主进程的 relocation-store 驱动，每次列出时刷新运行时状态）
+  const [relocations, setRelocations] = useState<RelocationRecord[]>([]);
+  // 常见开发目录预设（冷区页快捷入口）
+  const [relocationPresets, setRelocationPresets] = useState<RelocationPreset[]>([]);
+  // 冷区目录与所在卷状态
+  const [coldInfo, setColdInfo] = useState<ColdStorageInfo | null>(null);
+  // 当前打开的腾挪对话框目标（路径 + 来源预设）；null 表示未打开
+  const [relocateTarget, setRelocateTarget] = useState<{
+    path: string;
+    presetId: string | null;
+    irreplaceable: boolean;
+  } | null>(null);
+  // 当前打开的恢复对话框目标记录
+  const [restoreRelocationTarget, setRestoreRelocationTarget] = useState<RelocationRecord | null>(null);
+  // 正在恢复 / 校验 / 删除 / 重试删源的记录 id，用于禁用该行的按钮
+  const [relocationBusyId, setRelocationBusyId] = useState<string | null>(null);
+  // 腾挪 / 恢复进度，驱动 RelocationProgressDialog
+  const [relocationProgress, setRelocationProgress] = useState<RelocationProgress | null>(null);
+  const [relocationPhase, setRelocationPhase] = useState<'relocate' | 'restore'>('relocate');
+
+  /** 刷新冷区页三项数据：条目清单、冷区目录状态、预设目录 */
+  const refreshRelocations = useCallback(async () => {
+    try {
+      const [list, info, presets] = await Promise.all([
+        window.devzen.listRelocations(),
+        window.devzen.getColdStorageInfo(),
+        window.devzen.listRelocationPresets()
+      ]);
+      setRelocations(list);
+      setColdInfo(info);
+      setRelocationPresets(presets);
+    } catch {
+      // 冷区列表刷新失败不阻断其他功能
+    }
+  }, []);
 
   // 应用主题到 <html> 标签
   useEffect(() => {
@@ -163,6 +209,8 @@ export function App() {
     // 加载 settings 与 bundle 列表
     window.devzen.getSettings().then(setSettings).catch(() => undefined);
     window.devzen.listBundles().then(setBundles).catch(() => undefined);
+    // 冷区条目数驱动首页入口卡片的标题
+    window.devzen.listRelocations().then(setRelocations).catch(() => undefined);
   }, []);
 
   // 订阅扫描进度
@@ -174,6 +222,12 @@ export function App() {
   // 订阅冷备包进度
   useEffect(() => {
     const off = window.devzen.onBundleProgress((p) => setBundleProgress(p));
+    return off;
+  }, []);
+
+  // 订阅冷区腾挪 / 恢复进度
+  useEffect(() => {
+    const off = window.devzen.onRelocationProgress((p) => setRelocationProgress(p));
     return off;
   }, []);
 
@@ -852,15 +906,191 @@ export function App() {
     [t.bundleVerifyOk, t.bundleVerifyFail]
   );
 
-  // 进入设置页后返回首页时重拉 settings，以便备份目录变更后 ArchivesScreen 能提交按钮
+  // ---------------- 冷区腾挪 handler ----------------
+  /** 权限类错误（EPERM / EACCES）在 macOS 上附带「完全磁盘访问」引导，其余直接 alert */
+  const alertWithPermHint = useCallback(
+    (message: string, errorCode?: string) => {
+      if (window.devzen.platform === 'darwin' && (errorCode === 'EPERM' || errorCode === 'EACCES')) {
+        const open = window.confirm(`${message}\n\n${t.cleanPermHintMac}\n${t.cleanPermOpenSettings}?`);
+        if (open) window.devzen.openFullDiskAccess().catch(() => undefined);
+        return;
+      }
+      window.alert(message);
+    },
+    [t.cleanPermHintMac, t.cleanPermOpenSettings]
+  );
+
+  const handleOpenColdStorage = useCallback(() => setView('cold'), []);
+  const handleBackFromColdStorage = useCallback(() => setView('home'), []);
+
+  /** 打开腾挪对话框；preset 为 null 表示自选目录 */
+  const handleOpenRelocate = useCallback((preset: RelocationPreset | null) => {
+    setRelocateTarget({
+      path: preset?.path ?? '',
+      presetId: preset?.id ?? null,
+      irreplaceable: preset?.irreplaceable ?? false
+    });
+  }, []);
+
+  /** 腾挪成功：关对话框、刷新列表；删源未完成时给警告 + 权限引导 */
+  const handleRelocateDone = useCallback(
+    async (result: RelocateResult) => {
+      setRelocateTarget(null);
+      if (result.warning) {
+        alertWithPermHint(t.relocateDoneWarning.replace('{err}', result.warning), result.errorCode);
+      }
+      await refreshRelocations();
+    },
+    [alertWithPermHint, refreshRelocations, t.relocateDoneWarning]
+  );
+
+  /** 打开从冷区恢复的对话框 */
+  const handleOpenRestoreRelocation = useCallback((record: RelocationRecord) => {
+    setRestoreRelocationTarget(record);
+  }, []);
+
+  /** 对话框点「开始恢复」：关对话框 → 进度 → 结果 alert → 刷新列表 */
+  const handleConfirmRestoreRelocation = useCallback(
+    async (targetDir: string, keepCopy: boolean) => {
+      if (!restoreRelocationTarget) return;
+      const record = restoreRelocationTarget;
+      setRestoreRelocationTarget(null);
+      setRelocationBusyId(record.id);
+      setRelocationPhase('restore');
+      setRelocationProgress({ id: record.id, phase: 'verify', bytesProcessed: 0, bytesTotal: record.sizeBytes });
+      try {
+        const result = await window.devzen.restoreRelocation(record.id, targetDir, keepCopy);
+        if (!result.success) {
+          alertWithPermHint(t.restoreRelocationFailed.replace('{err}', result.error ?? ''), result.errorCode);
+        } else {
+          const msg = (result.keptCopy ? t.restoreRelocationSuccessKept : t.restoreRelocationSuccess)
+            .replace('{path}', result.path ?? targetDir);
+          alertWithPermHint(result.warning ? `${msg}\n${result.warning}` : msg, result.errorCode);
+        }
+      } catch (e) {
+        alert(t.restoreRelocationFailed.replace('{err}', ipcErrorMessage(e)));
+      } finally {
+        setRelocationBusyId(null);
+        setRelocationProgress(null);
+        await refreshRelocations();
+      }
+    },
+    [
+      restoreRelocationTarget,
+      alertWithPermHint,
+      refreshRelocations,
+      t.restoreRelocationFailed,
+      t.restoreRelocationSuccess,
+      t.restoreRelocationSuccessKept
+    ]
+  );
+
+  /** 校验冷区副本完整性 */
+  const handleVerifyRelocation = useCallback(
+    async (record: RelocationRecord) => {
+      setRelocationBusyId(record.id);
+      try {
+        const result = await window.devzen.verifyRelocation(record.id);
+        alert(result.ok ? t.coldVerifyOk : t.coldVerifyFail.replace('{err}', result.error ?? ''));
+      } catch (e) {
+        alert(t.coldVerifyFail.replace('{err}', ipcErrorMessage(e)));
+      } finally {
+        setRelocationBusyId(null);
+      }
+    },
+    [t.coldVerifyOk, t.coldVerifyFail]
+  );
+
+  /** 删除冷区副本：主进程会在「副本是唯一一份数据」时拒绝，此时二次确认后强制删除 */
+  const handleDeleteRelocationCopy = useCallback(
+    async (record: RelocationRecord) => {
+      const ok = window.confirm(t.coldDeleteCopyConfirm.replace('{name}', record.name));
+      if (!ok) return;
+      setRelocationBusyId(record.id);
+      try {
+        try {
+          await window.devzen.deleteRelocationCopy(record.id, false);
+        } catch (e) {
+          const msg = ipcErrorMessage(e);
+          const force = window.confirm(
+            `${msg}\n\n${t.coldDeleteCopyForceConfirm.replace('{name}', record.name)}`
+          );
+          if (!force) return;
+          await window.devzen.deleteRelocationCopy(record.id, true);
+        }
+        await refreshRelocations();
+      } catch (e) {
+        alert(t.coldDeleteCopyFailed.replace('{err}', ipcErrorMessage(e)));
+      } finally {
+        setRelocationBusyId(null);
+      }
+    },
+    [refreshRelocations, t.coldDeleteCopyConfirm, t.coldDeleteCopyForceConfirm, t.coldDeleteCopyFailed]
+  );
+
+  /** 重试删除原目录（腾挪时删源失败的补救） */
+  const handleRetryRelocationRemove = useCallback(
+    async (record: RelocationRecord) => {
+      const ok = window.confirm(t.coldRetryRemoveConfirm);
+      if (!ok) return;
+      setRelocationBusyId(record.id);
+      try {
+        const result = await window.devzen.retryRelocationRemove(record.id);
+        if (result.ok) {
+          alert(t.coldRetryRemoveOk);
+        } else {
+          alertWithPermHint(
+            t.coldRetryRemoveFailed.replace('{err}', result.error ?? ''),
+            result.errorCode
+          );
+        }
+      } catch (e) {
+        alert(t.coldRetryRemoveFailed.replace('{err}', ipcErrorMessage(e)));
+      } finally {
+        setRelocationBusyId(null);
+        await refreshRelocations();
+      }
+    },
+    [
+      alertWithPermHint,
+      refreshRelocations,
+      t.coldRetryRemoveConfirm,
+      t.coldRetryRemoveOk,
+      t.coldRetryRemoveFailed
+    ]
+  );
+
+  /** 仅移除记录，不动任何文件 */
+  const handleForgetRelocation = useCallback(
+    async (record: RelocationRecord) => {
+      const ok = window.confirm(t.coldForgetConfirm);
+      if (!ok) return;
+      try {
+        await window.devzen.forgetRelocation(record.id);
+      } catch {
+        // ignore
+      }
+      await refreshRelocations();
+    },
+    [refreshRelocations, t.coldForgetConfirm]
+  );
+
+  // 进入首页 / 归档页 / 冷区页时重拉 settings，以便备份目录、冷区目录变更后各页面能提交按钮
   useEffect(() => {
-    if (view === 'home' || view === 'archives') {
+    if (view === 'home' || view === 'archives' || view === 'cold') {
       window.devzen.getSettings().then(setSettings).catch(() => undefined);
     }
   }, [view]);
 
+  // 进入冷区页时刷新清单、卷状态与预设
+  useEffect(() => {
+    if (view === 'cold') refreshRelocations();
+  }, [view, refreshRelocations]);
+
   return (
-    <div className={`app app-${view === 'settings' || view === 'archives' ? 'home' : view}`}>
+    <div
+      className={`app app-${view === 'settings' || view === 'archives' || view === 'cold' ? 'home' : view}`}
+    >
       {view === 'home' && (
         <HomeScreen
           rootDir={rootDir}
@@ -874,6 +1104,28 @@ export function App() {
           onRemoveEntry={handleRemoveEntry}
           onOpenSettings={handleOpenSettings}
           onOpenArchives={handleOpenArchives}
+          relocationCount={relocations.length}
+          onOpenColdStorage={handleOpenColdStorage}
+        />
+      )}
+
+      {view === 'cold' && (
+        <ColdStorageScreen
+          info={coldInfo}
+          records={relocations}
+          presets={relocationPresets}
+          busyId={relocationBusyId}
+          t={t}
+          onBack={handleBackFromColdStorage}
+          onRefresh={refreshRelocations}
+          onOpenSettings={handleOpenSettings}
+          onRelocate={handleOpenRelocate}
+          onRestore={handleOpenRestoreRelocation}
+          onVerify={handleVerifyRelocation}
+          onDeleteCopy={handleDeleteRelocationCopy}
+          onRetryRemove={handleRetryRelocationRemove}
+          onForget={handleForgetRelocation}
+          onReveal={(p) => window.devzen.revealInFinder(p)}
         />
       )}
 
@@ -1082,8 +1334,6 @@ export function App() {
         />
       )}
 
-      <BundleProgressDialog progress={bundleProgress} phase={bundlePhase} t={t} />
-
       {cleanProgressOpen && (
         <CleanProgressDialog
           items={cleanProgressItems}
@@ -1108,6 +1358,35 @@ export function App() {
           onConfirm={handleConfirmRestoreBundle}
         />
       )}
+
+      {relocateTarget && (
+        <RelocateDialog
+          initialPath={relocateTarget.path}
+          presetId={relocateTarget.presetId}
+          irreplaceable={relocateTarget.irreplaceable}
+          hasColdDir={Boolean(settings.coldStorageDir)}
+          t={t}
+          onClose={() => setRelocateTarget(null)}
+          onOpenSettings={() => {
+            setRelocateTarget(null);
+            setView('settings');
+          }}
+          onDone={handleRelocateDone}
+        />
+      )}
+
+      {restoreRelocationTarget && (
+        <RestoreRelocationDialog
+          record={restoreRelocationTarget}
+          t={t}
+          onCancel={() => setRestoreRelocationTarget(null)}
+          onConfirm={handleConfirmRestoreRelocation}
+        />
+      )}
+
+      {/* 进度框放在所有对话框之后，保证叠在最上层 */}
+      <BundleProgressDialog progress={bundleProgress} phase={bundlePhase} t={t} />
+      <RelocationProgressDialog progress={relocationProgress} mode={relocationPhase} t={t} />
     </div>
   );
 }

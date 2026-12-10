@@ -1,0 +1,278 @@
+import { useEffect, useRef, useState } from 'react';
+import type {
+  RelocateResult,
+  RelocationPreflightResult,
+  RelocationStorageMode
+} from '@shared/types';
+import type { Messages } from '../utils/i18n';
+import { formatBytes, ipcErrorMessage } from '../utils/format';
+
+interface Props {
+  /** 打开对话框时带入的源目录（预设入口）；自选目录时为空串 */
+  initialPath: string;
+  /** 来源预设 id；null 表示用户自选目录 */
+  presetId: string | null;
+  /** 预设含不可再生内容（如 Xcode 归档），需要额外的确认 */
+  irreplaceable: boolean;
+  /** 冷区目录是否已设置；未设置时引导去首选项 */
+  hasColdDir: boolean;
+  t: Messages;
+  onClose: () => void;
+  onOpenSettings: () => void;
+  /** 腾挪成功；上层负责关闭对话框并刷新列表 */
+  onDone: (result: RelocateResult) => void;
+}
+
+/** 预检防抖：用户输入路径 / 切换模式后稍等再查 */
+const PREFLIGHT_DEBOUNCE_MS = 400;
+
+/**
+ * 腾挪对话框：
+ *  1. 源目录 + 存储形态（tar 默认 / raw）；路径或模式变化后防抖调用 relocationPreflight
+ *  2. 展示体积、条目数、冷区卷信息与风险提示；有提示时须勾选「我已了解风险」
+ *  3. 空间不足 / 预检失败 / 冷区未设置时禁止提交
+ *  4. 执行 relocate；失败信息直接打印在弹窗内，成功后回调 onDone
+ */
+export function RelocateDialog({
+  initialPath,
+  presetId,
+  irreplaceable,
+  hasColdDir,
+  t,
+  onClose,
+  onOpenSettings,
+  onDone
+}: Props) {
+  const [sourcePath, setSourcePath] = useState(initialPath.trim());
+  const [mode, setMode] = useState<RelocationStorageMode>('tar');
+  const [checking, setChecking] = useState(false);
+  const [preflight, setPreflight] = useState<RelocationPreflightResult | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [ack, setAck] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [errMsg, setErrMsg] = useState('');
+  // 请求序号：只采纳最后一次预检的结果，避免快速输入时旧结果覆盖新结果
+  const seqRef = useRef(0);
+
+  // 预设 id 只在源目录仍是预设路径时生效；用户改成别的路径后按自选目录处理
+  const fromPreset = Boolean(presetId) && sourcePath.trim() === initialPath.trim();
+  const effectivePresetId = fromPreset ? presetId : null;
+  const effectiveIrreplaceable = fromPreset && irreplaceable;
+
+  useEffect(() => {
+    const p = sourcePath.trim();
+    setPreflight(null);
+    setCheckError(null);
+    setAck(false);
+    if (!hasColdDir || !p) {
+      setChecking(false);
+      return;
+    }
+    setChecking(true);
+    const seq = ++seqRef.current;
+    const timer = setTimeout(() => {
+      window.devzen
+        .relocationPreflight(p, mode)
+        .then((r) => {
+          if (seqRef.current !== seq) return;
+          setChecking(false);
+          if (!r.ok) {
+            setPreflight(null);
+            setCheckError(r.error ?? '');
+          } else {
+            setPreflight(r);
+          }
+        })
+        .catch((e: unknown) => {
+          if (seqRef.current !== seq) return;
+          setChecking(false);
+          setPreflight(null);
+          setCheckError(ipcErrorMessage(e));
+        });
+    }, PREFLIGHT_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [sourcePath, mode, hasColdDir]);
+
+  const warnings = preflight?.warnings ?? [];
+  const needAck = warnings.length > 0 || effectiveIrreplaceable;
+  const pathReady = sourcePath.trim().length > 0;
+  const canSubmit =
+    hasColdDir &&
+    pathReady &&
+    !running &&
+    !checking &&
+    preflight != null &&
+    !preflight.insufficientSpace &&
+    (!needAck || ack);
+
+  const pickDir = async () => {
+    const dir = await window.devzen.pickDir(t.relocateDialogTitle);
+    if (dir) setSourcePath(dir);
+  };
+
+  const run = async () => {
+    const p = sourcePath.trim();
+    if (!p) return;
+    setRunning(true);
+    setErrMsg('');
+    try {
+      const res = await window.devzen.relocate(p, mode, effectivePresetId);
+      if (res.success) {
+        onDone(res);
+        return;
+      }
+      setErrMsg(res.error ?? 'unknown error');
+    } catch (e) {
+      setErrMsg(ipcErrorMessage(e));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const volume = preflight?.volume ?? null;
+  const volumeText = [
+    volume?.volumeName,
+    volume?.fsName,
+    volume?.freeBytes != null ? `${t.coldFree} ${formatBytes(volume.freeBytes)}` : null
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <div className="modal-mask" onClick={running ? undefined : onClose}>
+      <div className="modal relocation-modal" role="dialog" aria-modal="true">
+        <h3 className="modal-title">{t.relocateDialogTitle}</h3>
+
+        <div className="relocation-body">
+          <div className="restore-bundle-row">
+            <span className="restore-bundle-key">{t.relocateSourceLabel}</span>
+            <div className="restore-bundle-val">
+              <input
+                className="restore-bundle-input"
+                type="text"
+                value={sourcePath}
+                onChange={(e) => setSourcePath(e.target.value)}
+                placeholder="/Users/you/path/to/dir"
+                spellCheck={false}
+                disabled={running}
+              />
+              <div className="restore-bundle-actions-row">
+                <button className="link-btn" onClick={pickDir} disabled={running}>
+                  {t.relocatePickDir}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="restore-bundle-row">
+            <span className="restore-bundle-key">{t.relocateModeLabel}</span>
+            <div className="restore-bundle-val relocation-modes">
+              {(
+                [
+                  ['tar', t.relocateModeTar, t.relocateModeTarDesc],
+                  ['raw', t.relocateModeRaw, t.relocateModeRawDesc]
+                ] as [RelocationStorageMode, string, string][]
+              ).map(([value, label, desc]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`relocation-mode ${mode === value ? 'active' : ''}`}
+                  onClick={() => setMode(value)}
+                  disabled={running}
+                >
+                  <span className="relocation-mode-title">{label}</span>
+                  <span className="relocation-mode-desc">{desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!hasColdDir && (
+            <div className="warn-block">
+              <strong>{t.relocateNoColdDir}</strong>
+              <button className="link-btn" onClick={onOpenSettings}>
+                {t.coldGoSettings}
+              </button>
+            </div>
+          )}
+
+          {hasColdDir && pathReady && checking && (
+            <p className="muted relocation-checking">{t.relocateChecking}</p>
+          )}
+
+          {checkError && <div className="archive-error">{checkError}</div>}
+
+          {preflight && (
+            <>
+              <div className="relocation-summary">
+                <div className="relocation-summary-item">
+                  <span className="relocation-summary-label">{t.relocateSizeLabel}</span>
+                  <span className="relocation-summary-value">
+                    {formatBytes(preflight.sizeBytes)}
+                  </span>
+                </div>
+                <div className="relocation-summary-item">
+                  <span className="relocation-summary-label">{t.relocateEntriesLabel}</span>
+                  <span className="relocation-summary-value">{preflight.entryCount}</span>
+                </div>
+                {volume && (
+                  <div className="relocation-summary-item">
+                    <span className="relocation-summary-label">{t.relocateColdVolumeLabel}</span>
+                    <span className="relocation-summary-value">
+                      {volumeText || volume.mountPoint || '-'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {preflight.insufficientSpace && (
+                <div className="archive-error">
+                  {t.relocateInsufficientSpace
+                    .replace('{size}', formatBytes(preflight.sizeBytes))
+                    .replace('{free}', formatBytes(volume?.freeBytes ?? 0))}
+                </div>
+              )}
+
+              {needAck && (
+                <div className="warn-block">
+                  <strong>{t.relocateWarningsTitle}</strong>
+                  <ul>
+                    {warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                    {effectiveIrreplaceable && <li>{t.relocateIrreplaceableWarn}</li>}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+
+          {needAck && preflight && (
+            <label className="relocation-ack">
+              <input
+                type="checkbox"
+                checked={ack}
+                onChange={(e) => setAck(e.target.checked)}
+                disabled={running}
+              />
+              {t.relocateAck}
+            </label>
+          )}
+
+          {errMsg && <div className="archive-error">{errMsg}</div>}
+
+          <p className="muted relocation-flow-note">{t.relocateFlowNote}</p>
+        </div>
+
+        <div className="modal-actions">
+          <button className="ghost-btn" onClick={onClose} disabled={running}>
+            {t.cancel}
+          </button>
+          <button className="primary" onClick={run} disabled={!canSubmit}>
+            {running ? t.relocateRunning : t.relocateConfirm}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

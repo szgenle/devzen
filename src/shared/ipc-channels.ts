@@ -33,6 +33,20 @@ export const IpcChannels = {
   RestoreBundle: 'devzen:restoreBundle',
   DeleteBundle: 'devzen:deleteBundle',
   BundleProgress: 'devzen:bundleProgress',
+  // 冷区腾挪（relocation）
+  GetColdStorageInfo: 'devzen:getColdStorageInfo',
+  SetColdStorageDir: 'devzen:setColdStorageDir',
+  PickColdStorageDir: 'devzen:pickColdStorageDir',
+  ListRelocationPresets: 'devzen:listRelocationPresets',
+  RelocationPreflight: 'devzen:relocationPreflight',
+  Relocate: 'devzen:relocate',
+  ListRelocations: 'devzen:listRelocations',
+  RestoreRelocation: 'devzen:restoreRelocation',
+  VerifyRelocation: 'devzen:verifyRelocation',
+  DeleteRelocationCopy: 'devzen:deleteRelocationCopy',
+  RetryRelocationRemove: 'devzen:retryRelocationRemove',
+  ForgetRelocation: 'devzen:forgetRelocation',
+  RelocationProgress: 'devzen:relocationProgress',
   /** 打开应用使用说明（GitHub 上的 docs/使用说明.md） */
   OpenHelp: 'devzen:openHelp',
   /** 打开 macOS「完全磁盘访问权限」设置面板 */

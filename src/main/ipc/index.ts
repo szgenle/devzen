@@ -33,7 +33,27 @@ import {
   getSettings,
   setBackupDir
 } from '../core/settings-store.js';
-import type { BundleProgress, CleanProgress, HistoryEntry, ScanProgress } from '@shared/types';
+import {
+  changeColdStorageDir,
+  deleteCopy as deleteRelocationCopy,
+  forgetRecord as forgetRelocation,
+  getColdStorageInfo,
+  listRecords as listRelocations,
+  listRelocationPresets,
+  preflight as relocationPreflight,
+  relocate,
+  restore as restoreRelocation,
+  retryRemoveSource as retryRelocationRemove,
+  verifyRecord as verifyRelocation
+} from '../core/relocator.js';
+import type {
+  BundleProgress,
+  CleanProgress,
+  HistoryEntry,
+  RelocationProgress,
+  RelocationStorageMode,
+  ScanProgress
+} from '@shared/types';
 
 const execFileAsync = promisify(execFile);
 
@@ -250,6 +270,90 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle(IpcChannels.DeleteBundle, async (_event, bundleId: string) => {
     return deleteBundle(bundleId);
+  });
+
+  // ---------------- 冷区腾挪（relocation） ----------------
+
+  ipcMain.handle(IpcChannels.GetColdStorageInfo, async () => {
+    return getColdStorageInfo();
+  });
+
+  ipcMain.handle(IpcChannels.SetColdStorageDir, async (_event, dir: string) => {
+    if (typeof dir !== 'string' || !dir.trim()) {
+      throw new Error('冷区目录不能为空');
+    }
+    return changeColdStorageDir(dir);
+  });
+
+  ipcMain.handle(IpcChannels.PickColdStorageDir, async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const result = await dialog.showOpenDialog(win!, {
+      title: '选择冷区目录（外接盘上的目录）',
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0];
+  });
+
+  ipcMain.handle(IpcChannels.ListRelocationPresets, async () => {
+    return listRelocationPresets();
+  });
+
+  ipcMain.handle(
+    IpcChannels.RelocationPreflight,
+    async (_event, sourcePath: string, storageMode: RelocationStorageMode) => {
+      return relocationPreflight(sourcePath, storageMode === 'raw' ? 'raw' : 'tar');
+    }
+  );
+
+  ipcMain.handle(
+    IpcChannels.Relocate,
+    async (
+      event,
+      sourcePath: string,
+      storageMode: RelocationStorageMode,
+      presetId: string | null
+    ) => {
+      const sender = event.sender;
+      return relocate(
+        sourcePath,
+        storageMode === 'raw' ? 'raw' : 'tar',
+        typeof presetId === 'string' ? presetId : null,
+        (p: RelocationProgress) => {
+          if (!sender.isDestroyed()) sender.send(IpcChannels.RelocationProgress, p);
+        }
+      );
+    }
+  );
+
+  ipcMain.handle(IpcChannels.ListRelocations, async () => {
+    return listRelocations();
+  });
+
+  ipcMain.handle(
+    IpcChannels.RestoreRelocation,
+    async (event, id: string, targetDir: string, keepCopy: boolean) => {
+      const sender = event.sender;
+      return restoreRelocation(id, targetDir, keepCopy === true, (p: RelocationProgress) => {
+        if (!sender.isDestroyed()) sender.send(IpcChannels.RelocationProgress, p);
+      });
+    }
+  );
+
+  ipcMain.handle(IpcChannels.VerifyRelocation, async (_event, id: string) => {
+    return verifyRelocation(id);
+  });
+
+  ipcMain.handle(IpcChannels.DeleteRelocationCopy, async (_event, id: string, force: boolean) => {
+    return deleteRelocationCopy(id, force === true);
+  });
+
+  ipcMain.handle(IpcChannels.RetryRelocationRemove, async (_event, id: string) => {
+    return retryRelocationRemove(id);
+  });
+
+  ipcMain.handle(IpcChannels.ForgetRelocation, async (_event, id: string) => {
+    return forgetRelocation(id);
   });
 
   // ---------------- 帮助文档 ----------------

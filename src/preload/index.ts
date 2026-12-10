@@ -9,12 +9,20 @@ import type {
   BundleResult,
   CleanProgress,
   CleanResult,
+  ColdStorageInfo,
   DevZenAPI,
   HistoryEntry,
   ProjectDetail,
   ProjectDirtyInfo,
   ProjectInfo,
+  RelocateResult,
+  RelocationPreflightResult,
+  RelocationPreset,
+  RelocationProgress,
+  RelocationRecord,
+  RelocationStorageMode,
   RestoreBundleResult,
+  RestoreRelocationResult,
   RestoreResult,
   ScanProgress
 } from '@shared/types';
@@ -129,6 +137,72 @@ const api: DevZenAPI = {
     ipcRenderer.on(IpcChannels.BundleProgress, listener);
     return () => {
       ipcRenderer.removeListener(IpcChannels.BundleProgress, listener);
+    };
+  },
+
+  // ---------------- 冷区腾挪（relocation） ----------------
+  getColdStorageInfo: () =>
+    ipcRenderer.invoke(IpcChannels.GetColdStorageInfo) as Promise<ColdStorageInfo>,
+
+  setColdStorageDir: (dir: string) =>
+    ipcRenderer.invoke(IpcChannels.SetColdStorageDir, dir) as Promise<{
+      settings: AppSettings;
+      remapped: number;
+    }>,
+
+  pickColdStorageDir: () =>
+    ipcRenderer.invoke(IpcChannels.PickColdStorageDir) as Promise<string | null>,
+
+  listRelocationPresets: () =>
+    ipcRenderer.invoke(IpcChannels.ListRelocationPresets) as Promise<RelocationPreset[]>,
+
+  relocationPreflight: (sourcePath: string, storageMode: RelocationStorageMode) =>
+    ipcRenderer.invoke(
+      IpcChannels.RelocationPreflight,
+      sourcePath,
+      storageMode
+    ) as Promise<RelocationPreflightResult>,
+
+  relocate: (sourcePath: string, storageMode: RelocationStorageMode, presetId: string | null) =>
+    ipcRenderer.invoke(
+      IpcChannels.Relocate,
+      sourcePath,
+      storageMode,
+      presetId
+    ) as Promise<RelocateResult>,
+
+  listRelocations: () =>
+    ipcRenderer.invoke(IpcChannels.ListRelocations) as Promise<RelocationRecord[]>,
+
+  restoreRelocation: (id: string, targetDir: string, keepCopy: boolean) =>
+    ipcRenderer.invoke(
+      IpcChannels.RestoreRelocation,
+      id,
+      targetDir,
+      keepCopy
+    ) as Promise<RestoreRelocationResult>,
+
+  verifyRelocation: (id: string) =>
+    ipcRenderer.invoke(IpcChannels.VerifyRelocation, id) as Promise<{ ok: boolean; error?: string }>,
+
+  deleteRelocationCopy: (id: string, force: boolean) =>
+    ipcRenderer.invoke(IpcChannels.DeleteRelocationCopy, id, force) as Promise<void>,
+
+  retryRelocationRemove: (id: string) =>
+    ipcRenderer.invoke(IpcChannels.RetryRelocationRemove, id) as Promise<{
+      ok: boolean;
+      error?: string;
+      errorCode?: string;
+    }>,
+
+  forgetRelocation: (id: string) =>
+    ipcRenderer.invoke(IpcChannels.ForgetRelocation, id) as Promise<void>,
+
+  onRelocationProgress: (cb: (p: RelocationProgress) => void) => {
+    const listener = (_e: unknown, payload: RelocationProgress) => cb(payload);
+    ipcRenderer.on(IpcChannels.RelocationProgress, listener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.RelocationProgress, listener);
     };
   },
 

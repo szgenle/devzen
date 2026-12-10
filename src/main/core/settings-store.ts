@@ -6,7 +6,7 @@ import type { AppSettings } from '@shared/types';
 /**
  * 用户配置持久化（settings.json）。
  *
- * 当前仅承载备份目录一项，后续如需扩展（默认编辑器、隐私选项等）可继续追加字段。
+ * 承载备份目录（冷备包）与冷区目录（腾挪副本）两项，后续如需扩展可继续追加字段。
  *
  * 文件位置：app.getPath('userData')/devzen/settings.json
  * 写入策略：原子 rename，避免半成品；读失败兜底为默认值。
@@ -18,7 +18,8 @@ interface SettingsFile {
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
-  backupDir: null
+  backupDir: null,
+  coldStorageDir: null
 };
 
 let cachePath: string | null = null;
@@ -71,6 +72,16 @@ export function setBackupDir(dir: string): Promise<AppSettings> {
   return exclusive(async () => {
     const curr = await readFile();
     const next: AppSettings = { ...curr, backupDir: dir };
+    await writeFile(next);
+    return next;
+  });
+}
+
+/** 设置冷区目录，返回更新后的 settings（旧记录的改指向由 relocator.changeColdStorageDir 负责） */
+export function setColdStorageDir(dir: string): Promise<AppSettings> {
+  return exclusive(async () => {
+    const curr = await readFile();
+    const next: AppSettings = { ...curr, coldStorageDir: dir };
     await writeFile(next);
     return next;
   });

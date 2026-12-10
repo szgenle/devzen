@@ -48,3 +48,9 @@ export function shortenPath(p: string, max = 60): string {
   const tail = p.slice(p.length - Math.floor(max / 2) + 1);
   return `${head}…${tail}`;
 }
+
+/** 提取 IPC 抛出的错误信息：剥掉 Electron 的 "Error invoking remote method 'X': Error: " 前缀 */
+export function ipcErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
+}

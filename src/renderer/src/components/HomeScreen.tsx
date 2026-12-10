@@ -7,6 +7,8 @@ interface Props {
   rootDir: string | null;
   history: HistoryEntry[];
   archives: ArchiveRecord[];
+  /** 冷区腾挪条目数（驱动首页入口卡片的标题） */
+  relocationCount: number;
   t: Messages;
   onPickDir: () => void;
   onScan: () => void;
@@ -15,6 +17,7 @@ interface Props {
   onRemoveEntry: (rootDir: string) => void;
   onOpenSettings: () => void;
   onOpenArchives: () => void;
+  onOpenColdStorage: () => void;
 }
 
 /**
@@ -27,6 +30,7 @@ export function HomeScreen({
   rootDir,
   history,
   archives,
+  relocationCount,
   t,
   onPickDir,
   onScan,
@@ -34,10 +38,21 @@ export function HomeScreen({
   onRescanEntry,
   onRemoveEntry,
   onOpenSettings,
-  onOpenArchives
+  onOpenArchives,
+  onOpenColdStorage
 }: Props) {
   if (history.length === 0 && archives.length === 0) {
-    return <WelcomeCard rootDir={rootDir} t={t} onPickDir={onPickDir} onScan={onScan} onOpenSettings={onOpenSettings} />;
+    return (
+      <WelcomeCard
+        rootDir={rootDir}
+        relocationCount={relocationCount}
+        t={t}
+        onPickDir={onPickDir}
+        onScan={onScan}
+        onOpenSettings={onOpenSettings}
+        onOpenColdStorage={onOpenColdStorage}
+      />
+    );
   }
 
   // 汇总：所有历史合计的项目数 + 累计可清理体积，让头部信息更饱满，缓解空旷感
@@ -45,6 +60,27 @@ export function HomeScreen({
   const totalCleanableAll = history.reduce(
     (s, e) => s + e.projects.reduce((ss, p) => ss + p.cleanableSize, 0),
     0
+  );
+
+  // 冷区腾挪入口：与归档入口同款卡片；没有条目时也保留入口，这是该功能的唯一入口
+  const coldEntry = (
+    <button
+      type="button"
+      className="home-archived-entry"
+      onClick={onOpenColdStorage}
+      title={t.homeColdEntryHint}
+    >
+      <div className="home-archived-entry-icon" aria-hidden>❄️</div>
+      <div className="home-archived-entry-main">
+        <div className="home-archived-entry-title">
+          {relocationCount > 0
+            ? t.homeColdEntryTitle.replace('{count}', String(relocationCount))
+            : t.homeColdEntryNone}
+        </div>
+        <div className="home-archived-entry-meta muted">{t.homeColdEntryHint}</div>
+      </div>
+      <div className="home-archived-entry-arrow" aria-hidden>→</div>
+    </button>
   );
 
   return (
@@ -162,6 +198,8 @@ export function HomeScreen({
           </button>
         )}
 
+        {coldEntry}
+
         <div className="home-list-foot">
           <div className="home-path">
             <span className="home-path-label">{t.homeScanNew}</span>
@@ -187,11 +225,13 @@ export function HomeScreen({
  */
 function WelcomeCard({
   rootDir,
+  relocationCount,
   t,
   onPickDir,
   onScan,
-  onOpenSettings
-}: Pick<Props, 'rootDir' | 'onPickDir' | 'onScan' | 't' | 'onOpenSettings'>) {
+  onOpenSettings,
+  onOpenColdStorage
+}: Pick<Props, 'rootDir' | 'relocationCount' | 't' | 'onPickDir' | 'onScan' | 'onOpenSettings' | 'onOpenColdStorage'>) {
   return (
     <div className="home-screen">
       <div className="home-card">
@@ -231,6 +271,25 @@ function WelcomeCard({
 
         <button className="primary home-cta" onClick={onScan} disabled={!rootDir}>
           {t.homeScan}
+        </button>
+
+        {/* 冷区腾挪入口：不想走扫描流程、只想把目录搬到外接盘时从这里进 */}
+        <button
+          type="button"
+          className="home-archived-entry home-cold-entry"
+          onClick={onOpenColdStorage}
+          title={t.homeColdEntryHint}
+        >
+          <div className="home-archived-entry-icon" aria-hidden>❄️</div>
+          <div className="home-archived-entry-main">
+            <div className="home-archived-entry-title">
+              {relocationCount > 0
+                ? t.homeColdEntryTitle.replace('{count}', String(relocationCount))
+                : t.homeColdEntryNone}
+            </div>
+            <div className="home-archived-entry-meta muted">{t.homeColdEntryHint}</div>
+          </div>
+          <div className="home-archived-entry-arrow" aria-hidden>→</div>
         </button>
 
         <div className="home-foot muted">

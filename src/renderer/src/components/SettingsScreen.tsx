@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ThemeMode, Lang } from '../utils/preferences';
 import type { Messages } from '../utils/i18n';
+import { ipcErrorMessage } from '../utils/format';
 
 interface Props {
   theme: ThemeMode;
@@ -13,12 +14,15 @@ interface Props {
 
 /**
  * 首选项页面。
- * 当前提供主题、语言、冷备包备份目录三项设置。
+ * 当前提供主题、语言、冷备包备份目录、冷区目录四项设置。
  *
- * 备份目录字段独立从主进程 settings.json 加载与持久化，与主题/语言（localStorage）解耦。
+ * 两个目录字段独立从主进程 settings.json 加载与持久化，与主题/语言（localStorage）解耦。
  */
 export function SettingsScreen({ theme, lang, t, onThemeChange, onLangChange, onBack }: Props) {
   const [backupDir, setBackupDir] = useState<string | null>(null);
+  // 冷区目录及其可达性（外接盘未连接时提示但不阻止保存）
+  const [coldDir, setColdDir] = useState<string | null>(null);
+  const [coldReachable, setColdReachable] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -26,7 +30,14 @@ export function SettingsScreen({ theme, lang, t, onThemeChange, onLangChange, on
     window.devzen
       .getSettings()
       .then((s) => {
-        if (!cancelled) setBackupDir(s.backupDir);
+        if (!cancelled) {
+          setBackupDir(s.backupDir);
+          setColdDir(s.coldStorageDir);
+        }
+        return s.coldStorageDir ? window.devzen.getColdStorageInfo() : null;
+      })
+      .then((info) => {
+        if (!cancelled) setColdReachable(info ? info.reachable : null);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -46,6 +57,26 @@ export function SettingsScreen({ theme, lang, t, onThemeChange, onLangChange, on
 
   const reveal = () => {
     if (backupDir) window.devzen.revealInFinder(backupDir);
+  };
+
+  const pickColdDir = async () => {
+    const dir = await window.devzen.pickColdStorageDir();
+    if (!dir) return;
+    try {
+      const { settings, remapped } = await window.devzen.setColdStorageDir(dir);
+      setColdDir(settings.coldStorageDir);
+      // 目录可达性按刚选中的目录重新判断（pickColdStorageDir 出来的目录一定存在）
+      setColdReachable(true);
+      if (remapped > 0) {
+        alert(t.coldSettingsRemapped.replace('{count}', String(remapped)));
+      }
+    } catch (e) {
+      alert(ipcErrorMessage(e));
+    }
+  };
+
+  const revealColdDir = () => {
+    if (coldDir) window.devzen.revealInFinder(coldDir);
   };
 
   return (
@@ -121,6 +152,34 @@ export function SettingsScreen({ theme, lang, t, onThemeChange, onLangChange, on
             </div>
           </div>
           <div className="warn-block warn-soft">{t.bundleSettingsWarn}</div>
+        </section>
+
+        {/* 冷区腾挪：外接盘上的目录 */}
+        <section className="settings-group">
+          <label className="settings-label">{t.coldSettingsTitle}</label>
+          <div className="settings-desc muted">{t.coldSettingsDesc}</div>
+          <div className="settings-backup-row">
+            <div className="settings-backup-path" title={coldDir ?? ''}>
+              {loading ? t.homeLoading : coldDir ?? t.bundleSettingsNotSet}
+            </div>
+            <div className="settings-backup-actions">
+              {coldDir && coldReachable && (
+                <button
+                  className="link-btn"
+                  onClick={revealColdDir}
+                  title={t.bundleSettingsReveal}
+                >
+                  {t.reveal}
+                </button>
+              )}
+              <button className="settings-option" onClick={pickColdDir}>
+                {coldDir ? t.coldSettingsChange : t.bundleSettingsPick}
+              </button>
+            </div>
+          </div>
+          {coldDir && coldReachable === false && (
+            <div className="warn-block warn-soft">{t.coldOffline}</div>
+          )}
         </section>
       </div>
     </div>

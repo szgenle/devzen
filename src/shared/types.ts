@@ -259,10 +259,171 @@ export interface RestoreBundleResult {
   error?: string;
 }
 
+/** ---------------- 冷区腾挪（relocation） ---------------- */
+
+/** 腾挪副本在冷区上的存储形态 */
+export type RelocationStorageMode = 'tar' | 'raw';
+
+/**
+ * 冷区条目的运行时状态（列表渲染时刷新；不持久化）：
+ *  - available：冷区可访问且副本完好 → 可恢复
+ *  - diskOffline：冷区目录不可访问（外接盘未连接 / 挂载点变了 / 换成了别的盘）
+ *  - restored：已恢复到原位且副本仍保留
+ *  - lost：冷区可访问但副本已不存在（被手动删了）
+ */
+export type RelocationStatus = 'available' | 'diskOffline' | 'restored' | 'lost';
+
+/** 卷信息：macOS 走 diskutil 取 UUID / 文件系统；其他平台仅有容量 */
+export interface VolumeInfo {
+  /** 挂载点，如 /Volumes/OiZone */
+  mountPoint: string | null;
+  volumeName: string | null;
+  /** 卷 UUID，用于绑定外接盘身份：挂载点变了仍能认出是同一块盘 */
+  uuid: string | null;
+  /** 文件系统类型短名：apfs / exfat / hfs / msdos / ntfs ... */
+  fsType: string | null;
+  /** 文件系统显示名：APFS / ExFAT ... */
+  fsName: string | null;
+  /** 是否内置盘 */
+  internal: boolean | null;
+  /** 是否可弹出 */
+  ejectable: boolean | null;
+  totalBytes: number | null;
+  freeBytes: number | null;
+}
+
+/**
+ * 腾挪记录：一个目录从主盘搬到冷区后的清单条目。
+ * 与 BundleRecord / ArchiveRecord 解耦——腾挪的对象是任意目录，不要求是项目或归档。
+ */
+export interface RelocationRecord {
+  /** uuid v4，主键 */
+  id: string;
+  /** 原始目录绝对路径，恢复时的默认目标 */
+  originalPath: string;
+  /** 显示名（原目录名） */
+  name: string;
+  storageMode: RelocationStorageMode;
+  /** 冷区根目录（如 /Volumes/X/DevZenCold） */
+  storageRoot: string;
+  /** 冷区卷 UUID；无法获取时为 null */
+  storageVolumeUuid: string | null;
+  /** 副本相对 storageRoot 的路径（tar：文件名；raw：目录名） */
+  relativePath: string;
+  /** 原始目录字节数 */
+  sizeBytes: number;
+  /** 原始目录的文件 + 目录条目数 */
+  entryCount: number;
+  /** 搬移时间戳（毫秒） */
+  relocatedAt: number;
+  /** tar 模式：整包 sha256，恢复前校验 */
+  sha256: string | null;
+  /** raw 模式：清单指纹（相对路径 + 类型 + 大小 + symlink 目标） */
+  manifestDigest: string | null;
+  /** 恢复时间戳；null 表示尚未恢复 */
+  restoredAt: number | null;
+  /** 来源预设 id；null 表示用户自选目录 */
+  presetId: string | null;
+  /** 以下为运行时刷新字段，不持久化 */
+  status?: RelocationStatus;
+  /** 原目录是否仍存在（删源未完成时为 true 且 restoredAt 为 null） */
+  originalExists?: boolean;
+  /** 副本绝对路径，渲染层定位 / 展示用 */
+  copyPath?: string;
+}
+
+/** 腾挪 / 恢复过程进度 */
+export interface RelocationProgress {
+  /** 操作 id（与 RelocationRecord.id 一致） */
+  id: string;
+  /** scan=统计源目录；transfer=写入冷区；verify=校验；restore=恢复到原位 */
+  phase: 'scan' | 'transfer' | 'verify' | 'restore';
+  bytesProcessed: number;
+  bytesTotal: number;
+  currentEntry?: string;
+}
+
+/** 预设的常见开发目录分类 */
+export type RelocationPresetCategory =
+  | 'mobile'
+  | 'apple'
+  | 'web'
+  | 'backend'
+  | 'python'
+  | 'ai'
+  | 'tools';
+
+/** 预设的常见开发目录 */
+export interface RelocationPreset {
+  id: string;
+  /** 展示名 */
+  label: string;
+  category: RelocationPresetCategory;
+  /** 本机绝对路径 */
+  path: string;
+  /** 本机是否存在（列表时刷新） */
+  exists: boolean;
+  /** 已有指向该路径的腾挪记录且副本仍在（列表时刷新） */
+  relocated: boolean;
+  /** 含不可再生内容（如 Xcode Archives），搬移前给更强的提示 */
+  irreplaceable: boolean;
+}
+
+/** 腾挪前的预检结果 */
+export interface RelocationPreflightResult {
+  /** false 时 error 说明拒绝原因（路径不合法 / 冷区未设置等） */
+  ok: boolean;
+  error?: string;
+  sizeBytes: number;
+  entryCount: number;
+  /** 源目录含符号链接：raw 模式落到 exFAT 时会丢失 */
+  hasSymlinks: boolean;
+  /** 冷区所在卷的信息 */
+  volume: VolumeInfo | null;
+  /** 不阻断但需用户知情的提示（exFAT 丢元数据、非本地卷等） */
+  warnings: string[];
+  /** 冷区剩余空间不足 */
+  insufficientSpace: boolean;
+}
+
+/** 腾挪执行结果 */
+export interface RelocateResult {
+  success: boolean;
+  record?: RelocationRecord;
+  error?: string;
+  /** 非致命问题（如副本已就位但原目录删除未完成） */
+  warning?: string;
+  /** warning 对应的底层错误码（EPERM / EACCES 时渲染层给权限引导） */
+  errorCode?: string;
+}
+
+/** 恢复执行结果 */
+export interface RestoreRelocationResult {
+  success: boolean;
+  path?: string;
+  error?: string;
+  warning?: string;
+  /** warning 对应的底层错误码（EPERM / EACCES 时渲染层给权限引导） */
+  errorCode?: string;
+  /** 是否保留了冷区副本 */
+  keptCopy: boolean;
+}
+
+/** 冷区当前状态（设置页 / 冷区页头部展示） */
+export interface ColdStorageInfo {
+  /** 设置中的冷区目录；null 表示尚未设置 */
+  dir: string | null;
+  /** 目录当前是否可访问（外接盘已连接） */
+  reachable: boolean;
+  volume: VolumeInfo | null;
+}
+
 /** 用户首选项中的存储设置 */
 export interface AppSettings {
   /** 冷备包统一存放目录；null 表示尚未配置 */
   backupDir: string | null;
+  /** 冷区根目录（外接盘上的腾挪副本存放处）；null 表示尚未配置 */
+  coldStorageDir: string | null;
 }
 
 /** 选择目录的结果 */
@@ -358,6 +519,34 @@ export interface DevZenAPI {
   deleteBundle(bundleId: string): Promise<void>;
   /** 订阅打包/解包进度（返回取消函数） */
   onBundleProgress(cb: (p: BundleProgress) => void): () => void;
+
+  // ---------------- 冷区腾挪（relocation） ----------------
+  /** 冷区目录设置与所在卷信息（外接盘是否连接、剩余空间） */
+  getColdStorageInfo(): Promise<ColdStorageInfo>;
+  /** 设置冷区目录；若同一块卷（UUID 相同）下已有旧记录会一并改指向新目录，返回迁移条数 */
+  setColdStorageDir(dir: string): Promise<{ settings: AppSettings; remapped: number }>;
+  /** 打开系统目录选择对话框挑选冷区目录 */
+  pickColdStorageDir(): Promise<string | null>;
+  /** 列出常见开发目录预设（刷新 exists / relocated） */
+  listRelocationPresets(): Promise<RelocationPreset[]>;
+  /** 腾挪前预检：统计体积、检查冷区卷、给出风险提示 */
+  relocationPreflight(sourcePath: string, storageMode: RelocationStorageMode): Promise<RelocationPreflightResult>;
+  /** 腾挪：写入冷区 → 校验 → 删除原目录（任一步失败都不动原目录） */
+  relocate(sourcePath: string, storageMode: RelocationStorageMode, presetId: string | null): Promise<RelocateResult>;
+  /** 列出全部腾挪记录（自动刷新 status / originalExists / copyPath） */
+  listRelocations(): Promise<RelocationRecord[]>;
+  /** 恢复到目标目录（不存在则创建；存在且非空则报错） */
+  restoreRelocation(id: string, targetDir: string, keepCopy: boolean): Promise<RestoreRelocationResult>;
+  /** 校验冷区副本完整性（tar 校 sha256；raw 校清单指纹） */
+  verifyRelocation(id: string): Promise<{ ok: boolean; error?: string }>;
+  /** 删除冷区副本 + 记录；副本是唯一一份数据时需要 force 才会执行 */
+  deleteRelocationCopy(id: string, force: boolean): Promise<void>;
+  /** 重试删除原目录（腾挪时删源失败后的补救） */
+  retryRelocationRemove(id: string): Promise<{ ok: boolean; error?: string; errorCode?: string }>;
+  /** 仅移除记录，不动任何文件 */
+  forgetRelocation(id: string): Promise<void>;
+  /** 订阅腾挪 / 恢复进度（返回取消函数） */
+  onRelocationProgress(cb: (p: RelocationProgress) => void): () => void;
 
   /** 在系统默认浏览器打开使用说明（GitHub 上的 docs/使用说明.md） */
   openHelp(): Promise<void>;
