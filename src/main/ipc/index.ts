@@ -202,13 +202,14 @@ export function registerIpcHandlers(): void {
   });
 
   // 只改配置、不动文件。旧冷备包是否搬入新目录由用户在设置页确认后单独调本通道；
-  // 先改配置再迁移：任一时刻每条记录都指向真实位置
-  ipcMain.handle(IpcChannels.MigrateBundles, async (event, targetDir: string) => {
-    if (typeof targetDir !== 'string' || !targetDir.trim()) {
-      throw new Error('备份目录不能为空');
-    }
+  // 先改配置再迁移：任一时刻每条记录都指向真实位置。
+  // 目标目录只认主进程自己读到的 settings.backupDir，与 BundleArchive 一致：备份目录不卡
+  // home / 已扫描根（要能放外接盘），更不能让渲染层指定任意路径来搬文件
+  ipcMain.handle(IpcChannels.MigrateBundles, async (event) => {
+    const { backupDir } = await getSettings();
+    if (!backupDir) throw new Error('请先在设置中选择冷备包备份目录');
     const sender = event.sender;
-    return migrateBundles(targetDir, (p: BundleProgress) => {
+    return migrateBundles(backupDir, (p: BundleProgress) => {
       if (!sender.isDestroyed()) sender.send(IpcChannels.BundleProgress, p);
     });
   });

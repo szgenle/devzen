@@ -908,11 +908,12 @@ export function App() {
   );
 
   /**
-   * 把不在 dir 内的冷备包迁入 dir。每条记录在主进程独立事务；这里负责进度状态的建立与清空、
-   * 结果摘要与列表刷新。进度契约：主进程没有「结束」事件，所有路径都必须显式清空。
+   * 把不在当前备份目录内的冷备包迁入该目录（目录由主进程从 settings 读取）。每条记录在主进程
+   * 独立事务；这里负责进度状态的建立与清空、结果摘要与列表刷新。
+   * 进度契约：主进程没有「结束」事件，所有路径都必须显式清空。
    */
   const handleMigrateBundles = useCallback(
-    async (dir: string) => {
+    async () => {
       setBundleProgress({
         id: 'migrate',
         phase: 'migrate',
@@ -920,7 +921,7 @@ export function App() {
         bytesTotal: 0
       });
       try {
-        const r = await window.devzen.migrateBundles(dir);
+        const r = await window.devzen.migrateBundles();
         // 先收进度框再弹摘要：alert 是阻塞的，不能让进度框压在下面等着
         setBundleProgress(null);
         setBundles(await window.devzen.listBundles());
@@ -966,7 +967,7 @@ export function App() {
       }
       const next = await window.devzen.setBackupDir(dir);
       setSettings(next);
-      if (doMigrate) await handleMigrateBundles(dir);
+      if (doMigrate) await handleMigrateBundles();
       return next;
     },
     [bundles, t.bundleSettingsMigrateConfirm, handleMigrateBundles]

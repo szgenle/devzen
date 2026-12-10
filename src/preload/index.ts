@@ -133,8 +133,8 @@ const api: DevZenAPI = {
   deleteBundle: (bundleId: string) =>
     ipcRenderer.invoke(IpcChannels.DeleteBundle, bundleId) as Promise<void>,
 
-  migrateBundles: (targetDir: string) =>
-    ipcRenderer.invoke(IpcChannels.MigrateBundles, targetDir) as Promise<MigrateBundlesResult>,
+  migrateBundles: () =>
+    ipcRenderer.invoke(IpcChannels.MigrateBundles) as Promise<MigrateBundlesResult>,
 
   onBundleProgress: (cb: (p: BundleProgress) => void) => {
     const listener = (_e: unknown, payload: BundleProgress) => cb(payload);

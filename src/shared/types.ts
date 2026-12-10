@@ -579,8 +579,11 @@ export interface DevZenAPI {
   restoreBundle(bundleId: string, targetDir: string): Promise<RestoreBundleResult>;
   /** 删除冷备包（删除 .tar.gz 文件 + 索引条目） */
   deleteBundle(bundleId: string): Promise<void>;
-  /** 把不在 targetDir 内的冷备包迁入 targetDir（每条记录独立事务；进度走 onBundleProgress） */
-  migrateBundles(targetDir: string): Promise<MigrateBundlesResult>;
+  /**
+   * 把不在当前配置的备份目录内的冷备包迁入该目录（每条记录独立事务；进度走 onBundleProgress）。
+   * 目标目录由主进程从 settings 读取，渲染层不传路径
+   */
+  migrateBundles(): Promise<MigrateBundlesResult>;
   /** 订阅打包/解包/迁移进度（返回取消函数） */
   onBundleProgress(cb: (p: BundleProgress) => void): () => void;
 

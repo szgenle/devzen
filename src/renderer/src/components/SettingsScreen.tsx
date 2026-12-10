@@ -15,8 +15,8 @@ interface Props {
   onBack: () => void;
   /** 切换备份目录（App 负责询问是否搬移旧包、推进度与刷新列表），返回更新后的 settings */
   onChangeBackupDir: (dir: string) => Promise<AppSettings>;
-  /** 把不在当前备份目录内的冷备包迁入指定目录（进度、摘要与列表刷新都由 App 负责） */
-  onMigrateBundles: (dir: string) => Promise<void>;
+  /** 把不在当前备份目录内的冷备包迁入该目录（进度、摘要与列表刷新都由 App 负责） */
+  onMigrateBundles: () => Promise<void>;
 }
 
 /**
@@ -84,7 +84,7 @@ export function SettingsScreen({
     if (!backupDir) return;
     setMigrating(true);
     try {
-      await onMigrateBundles(backupDir);
+      await onMigrateBundles();
     } catch (e) {
       alert(ipcErrorMessage(e));
     } finally {

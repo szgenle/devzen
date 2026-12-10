@@ -19,7 +19,11 @@ import type {
 import * as archiveStore from './archive-store.js';
 import { ARCHIVED_GIT_DIR_NAME } from './archiver.js';
 import * as bundleStore from './bundle-store.js';
-import { ensureInsideAllowedRoot, isInsideOrEqual } from './path-safety.js';
+import {
+  ensureAbsoluteDir,
+  ensureInsideAllowedRoot,
+  isInsideOrEqual
+} from './path-safety.js';
 
 const execAsync = promisify(exec);
 
@@ -55,7 +59,8 @@ interface BundleManifest {
   originalSizeBytes: number;
 }
 
-// 路径安全准入已迁移至 path-safety.ts 的 ensureInsideAllowedRoot。
+// 路径安全准入已迁移至 path-safety.ts：项目路径 / 恢复目标走 ensureInsideAllowedRoot，
+// 备份目录是「存放目的地」走 ensureAbsoluteDir（冷备包要能放外接盘，不卡 home / 已扫描根）。
 // 旧的 ensureInsideHome 因 home 硬卡在 Windows 多盘场景下会误拒合法路径，已废弃。
 
 async function isDirectory(p: string): Promise<boolean> {
@@ -177,7 +182,12 @@ export async function bundleArchive(
 
   try {
     ensureInsideAllowedRoot(archivePath, '项目路径');
-    ensureInsideAllowedRoot(backupDir, '备份目录');
+    // 备份目录是存放目的地（常在外接盘），不卡 home / 已扫描根；但绝不能落在要打包的项目目录里，
+    // 否则 bundleAndRemove 删原目录时会把刚打好的冷备包一起删掉
+    ensureAbsoluteDir(backupDir, '备份目录');
+    if (isInsideOrEqual(backupDir, archivePath)) {
+      return fail('备份目录不能位于要打包的项目目录内');
+    }
   } catch (e) {
     return fail((e as Error).message);
   }
@@ -671,6 +681,7 @@ async function copyFileWithProgress(
 
 /**
  * 把所有不在 targetDir 内的冷备包迁入 targetDir（切换备份目录后调用）。
+ * targetDir 是存放目的地，只要求绝对路径（可以是外接盘）；IPC 层传入的是 settings 里配置的备份目录。
  *
  * 每条记录独立事务，一条失败不影响其他：
  *  1. 目标已有同名文件：sha256 与记录一致 → 只改记录（重新关联；源若仍在则一并清掉）；
@@ -684,7 +695,7 @@ export async function migrateBundles(
   targetDir: string,
   emit: ProgressEmitter
 ): Promise<MigrateBundlesResult> {
-  ensureInsideAllowedRoot(targetDir, '备份目录');
+  ensureAbsoluteDir(targetDir, '备份目录');
   await fs.mkdir(targetDir, { recursive: true });
 
   const result: MigrateBundlesResult = {
