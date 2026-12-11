@@ -19,8 +19,10 @@ interface Props {
   onBack: () => void;
   onRefresh: () => void;
   onOpenSettings: () => void;
-  /** 打开腾挪对话框；preset 为 null 表示自选目录 */
-  onRelocate: (preset: RelocationPreset | null) => void;
+  /** 点预设卡片：带入预设路径打开腾挪对话框 */
+  onRelocate: (preset: RelocationPreset) => void;
+  /** 自选目录腾挪：先弹系统选择框，选中后再打开腾挪对话框 */
+  onPickCustomDir: () => void;
   onRestore: (record: RelocationRecord) => void;
   onVerify: (record: RelocationRecord) => void;
   onDeleteCopy: (record: RelocationRecord) => void;
@@ -48,8 +50,9 @@ const STATUS_CLASS: Record<RelocationStatus, string> = {
  *  - 头部：冷区目录、所在卷与连接状态（外接盘未连接 / 未设置时引导去首选项）
  *  - 常见开发目录预设：一键带入路径打开腾挪对话框；已腾挪的置灰；
  *    卡片上标出「搬走后的影响」等级，悬停可见完整说明
- *  - 冷区条目清单：四态（在冷区 / 外接盘未连接 / 已恢复 / 副本丢失），
- *    操作有恢复、校验、删除副本、重试删除原目录、忘记
+ *  - 自选目录：右上角按钮和预设区末尾的「选择其他目录」卡片，先弹系统选择框再进腾挪对话框
+ *  - 冷区条目清单：四态（在冷区 / 外接盘未连接 / 已恢复 / 副本丢失），link 形态在冷区时再按原位软链接是否完好
+ *    分「已外置运行 / 软链接缺失」；操作有恢复、校验、删除副本、重试删除原目录、忘记
  */
 export function ColdStorageScreen({
   info,
@@ -61,6 +64,7 @@ export function ColdStorageScreen({
   onRefresh,
   onOpenSettings,
   onRelocate,
+  onPickCustomDir,
   onRestore,
   onVerify,
   onDeleteCopy,
@@ -94,19 +98,24 @@ export function ColdStorageScreen({
     const isBusy = busyId === rec.id;
     // 腾挪时删源未完成：副本已在冷区，原目录仍在——给「重试删除」入口
     const pendingRemove = status === 'available' && rec.originalExists === true;
+    // link 形态（外置运行）：在冷区时按原位软链接是否完好显示「已外置运行 / 软链接缺失」
+    const linkLive = rec.storageMode === 'link' && status === 'available';
+    const statusKey = linkLive ? (rec.linkIntact ? 'coldStatusLinked' : 'coldStatusLinkMissing') : STATUS_KEY[status];
+    const statusClass = linkLive ? (rec.linkIntact ? 'is-linked' : 'is-link-missing') : STATUS_CLASS[status];
+    const statusTitle = linkLive ? (rec.linkIntact ? t.coldLinkedTitle : t.coldLinkMissingTitle) : undefined;
     const copyAvailable = status === 'available' || status === 'restored';
     const copyPath = rec.copyPath ?? null;
 
     return (
       <li key={rec.id} className="archived-item relocation-item">
         <div className="archived-item-icon" aria-hidden>
-          {rec.storageMode === 'tar' ? '📦' : '🗂️'}
+          {rec.storageMode === 'tar' ? '📦' : rec.storageMode === 'link' ? '🔗' : '🗂️'}
         </div>
         <div className="archived-item-main">
           <div className="archived-item-name" title={rec.originalPath}>
             {rec.name}
-            <span className={`relocation-status ${STATUS_CLASS[status]}`}>
-              {t[STATUS_KEY[status]]}
+            <span className={`relocation-status ${statusClass}`} title={statusTitle}>
+              {t[statusKey]}
             </span>
           </div>
           <div className="archived-item-path muted" title={rec.originalPath}>
@@ -206,7 +215,7 @@ export function ColdStorageScreen({
           <button className="link-btn" onClick={onRefresh} title={t.coldRefresh}>
             {t.coldRefresh}
           </button>
-          <button className="primary" onClick={() => onRelocate(null)}>
+          <button className="primary" onClick={onPickCustomDir}>
             {t.coldRelocateBtn}
           </button>
         </div>
@@ -250,37 +259,41 @@ export function ColdStorageScreen({
             <span className="group-name">{t.coldPresetsTitle}</span>
             <span className="group-count">{visiblePresets.length}</span>
           </header>
-          {visiblePresets.length === 0 ? (
+          {visiblePresets.length === 0 && (
             <div className="archives-empty muted">{t.coldPresetsEmpty}</div>
-          ) : (
-            <div className="cold-presets">
-              {visiblePresets.map((p) => {
-                // 已腾挪的目录不再显示影响说明
-                const impact = p.relocated ? null : getPresetImpact(p.id, lang);
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`cold-preset ${p.relocated ? 'is-relocated' : ''}`}
-                    onClick={() => onRelocate(p)}
-                    disabled={p.relocated}
-                    title={impact ? `${p.path}\n\n${impact.text}` : p.path}
-                  >
-                    <span className="cold-preset-label">
-                      {p.label}
-                      {p.relocated && ` · ${t.coldPresetRelocated}`}
-                      {impact && (
-                        <span className={`relocation-impact-tag is-${impact.level}`}>
-                          {t[IMPACT_LEVEL_KEY[impact.level]]}
-                        </span>
-                      )}
-                    </span>
-                    <span className="cold-preset-path">{shortenPath(p.path, 48)}</span>
-                  </button>
-                );
-              })}
-            </div>
           )}
+          <div className="cold-presets">
+            {visiblePresets.map((p) => {
+              // 已腾挪的目录不再显示影响说明
+              const impact = p.relocated ? null : getPresetImpact(p.id, lang);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`cold-preset ${p.relocated ? 'is-relocated' : ''}`}
+                  onClick={() => onRelocate(p)}
+                  disabled={p.relocated}
+                  title={impact ? `${p.path}\n\n${impact.text}` : p.path}
+                >
+                  <span className="cold-preset-label">
+                    {p.label}
+                    {p.relocated && ` · ${t.coldPresetRelocated}`}
+                    {impact && (
+                      <span className={`relocation-impact-tag is-${impact.level}`}>
+                        {t[IMPACT_LEVEL_KEY[impact.level]]}
+                      </span>
+                    )}
+                  </span>
+                  <span className="cold-preset-path">{shortenPath(p.path, 48)}</span>
+                </button>
+              );
+            })}
+            {/* 自选目录入口放在预设末尾：预设之外的目录也能腾挪，这件事要一眼看得出来 */}
+            <button type="button" className="cold-preset cold-preset-custom" onClick={onPickCustomDir}>
+              <span className="cold-preset-label">＋ {t.coldPresetCustom}</span>
+              <span className="cold-preset-path">{t.coldPresetCustomDesc}</span>
+            </button>
+          </div>
         </section>
 
         <section className="overview-group archives-group">

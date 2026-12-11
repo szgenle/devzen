@@ -275,8 +275,13 @@ export interface MigrateBundlesResult {
 
 /** ---------------- 冷区腾挪（relocation） ---------------- */
 
-/** 腾挪副本在冷区上的存储形态 */
-export type RelocationStorageMode = 'tar' | 'raw';
+/**
+ * 腾挪副本在冷区上的存储形态
+ *  - tar：打包成单个文件，恢复前不可用
+ *  - raw：目录原样复制，恢复前不可用
+ *  - link：目录原样复制 + 原位留软链接（仅应用目录），外接盘连接时应用照原路径可用
+ */
+export type RelocationStorageMode = 'tar' | 'raw' | 'link';
 
 /**
  * 冷区条目的运行时状态（列表渲染时刷新；不持久化）：
@@ -322,7 +327,7 @@ export interface RelocationRecord {
   storageRoot: string;
   /** 冷区卷 UUID；无法获取时为 null */
   storageVolumeUuid: string | null;
-  /** 副本相对 storageRoot 的路径（tar：文件名；raw：目录名） */
+  /** 副本相对 storageRoot 的路径（tar：文件名；raw / link：目录名） */
   relativePath: string;
   /** 原始目录字节数 */
   sizeBytes: number;
@@ -332,7 +337,7 @@ export interface RelocationRecord {
   relocatedAt: number;
   /** tar 模式：整包 sha256，恢复前校验 */
   sha256: string | null;
-  /** raw 模式：清单指纹（相对路径 + 类型 + 大小 + symlink 目标） */
+  /** raw / link 模式：清单指纹（相对路径 + 类型 + 大小 + symlink 目标） */
   manifestDigest: string | null;
   /** 恢复时间戳；null 表示尚未恢复 */
   restoredAt: number | null;
@@ -340,10 +345,12 @@ export interface RelocationRecord {
   presetId: string | null;
   /** 以下为运行时刷新字段，不持久化 */
   status?: RelocationStatus;
-  /** 原目录是否仍存在（删源未完成时为 true 且 restoredAt 为 null） */
+  /** 原目录是否仍存在（删源未完成时为 true 且 restoredAt 为 null）；link 模式原位的软链接不算 */
   originalExists?: boolean;
   /** 副本绝对路径，渲染层定位 / 展示用 */
   copyPath?: string;
+  /** link 模式：原位软链接仍在且指向本副本（运行时刷新，不持久化） */
+  linkIntact?: boolean;
 }
 
 /** 腾挪 / 恢复过程进度 */
@@ -446,6 +453,10 @@ export interface RelocationPreflightResult {
   warnings: string[];
   /** 冷区剩余空间不足 */
   insufficientSpace: boolean;
+  /** 源目录位于应用安装目录（/Applications、~/Applications）内：可选「外置运行」，并显示应用专属说明 */
+  appDir: boolean;
+  /** appDir 时其中的 .app 名称（源目录本身或其直接子项），用于说明文案；没有则为 null */
+  appBundle: string | null;
 }
 
 /** 腾挪执行结果 */
@@ -457,6 +468,8 @@ export interface RelocateResult {
   warning?: string;
   /** warning 对应的底层错误码（EPERM / EACCES 时渲染层给权限引导） */
   errorCode?: string;
+  /** warning 的类别；缺省为删源未完成，link 模式另可能是原位软链接创建失败（两者文案不同） */
+  warningKind?: 'remove-failed' | 'link-failed';
 }
 
 /** 恢复执行结果 */

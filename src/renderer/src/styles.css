@@ -3100,6 +3100,17 @@ button.ghost-btn:hover:not(:disabled) {
   white-space: nowrap;
 }
 
+/* 「选择其他目录」卡片：预设区末尾的虚线卡片；说明是句子不是路径，不用等宽字体 */
+.cold-preset-custom {
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+}
+.cold-preset-custom .cold-preset-path {
+  font-family: inherit;
+  font-size: 11px;
+  white-space: normal;
+}
+
 /* —— 条目状态标签：在冷区 / 外接盘未连接 / 已恢复 / 副本丢失 —— */
 .relocation-status {
   display: inline-block;
@@ -3121,6 +3132,13 @@ button.ghost-btn:hover:not(:disabled) {
   color: var(--success, #3fb950);
 }
 .relocation-status.is-lost {
+  color: var(--danger, #f85149);
+}
+/* link 形态（外置运行）：已外置运行 / 原位软链接缺失 */
+.relocation-status.is-linked {
+  color: var(--success, #3fb950);
+}
+.relocation-status.is-link-missing {
   color: var(--danger, #f85149);
 }
 /* 删源未完成：提示靠左，「重试删除」按钮紧随其后 */
@@ -3241,6 +3259,9 @@ button.ghost-btn:hover:not(:disabled) {
 .relocation-impact.is-data {
   border-left-color: var(--danger);
 }
+.relocation-impact.is-linked {
+  border-left-color: var(--success, #3fb950);
+}
 /* 选择器带上 .relocation-impact 以盖过 .modal p 的默认外边距和颜色 */
 .relocation-impact p {
   margin: 0;
@@ -3290,4 +3311,7 @@ button.ghost-btn:hover:not(:disabled) {
 }
 .relocation-impact-tag.is-data {
   color: var(--danger);
+}
+.relocation-impact-tag.is-linked {
+  color: var(--success, #3fb950);
 }

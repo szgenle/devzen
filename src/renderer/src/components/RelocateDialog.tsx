@@ -5,12 +5,13 @@ import type {
   RelocationPreflightResult,
   RelocationStorageMode
 } from '@shared/types';
-import { IMPACT_LEVEL_KEY, getPresetImpact, type Messages } from '../utils/i18n';
+import { getAppImpact, getPresetImpact, type Messages } from '../utils/i18n';
 import type { Lang } from '../utils/preferences';
 import { formatBytes, ipcErrorMessage } from '../utils/format';
+import { RelocationImpactBlock } from './RelocationImpactBlock';
 
 interface Props {
-  /** 打开对话框时带入的源目录（预设入口）；自选目录时为空串 */
+  /** 打开对话框时带入的源目录：预设入口带预设路径，自选目录入口带用户选中的目录 */
   initialPath: string;
   /** 来源预设 id；null 表示用户自选目录 */
   presetId: RelocationPresetId | null;
@@ -32,8 +33,8 @@ const PREFLIGHT_DEBOUNCE_MS = 400;
 
 /**
  * 腾挪对话框：
- *  1. 源目录 + 存储形态（tar 默认 / raw）；路径或模式变化后防抖调用 relocationPreflight，
- *     并可在 Finder 中查看源目录以便实际核查；源目录是预设时在下方说明「搬走后的影响」
+ *  1. 源目录 + 存储形态（tar 默认 / raw；应用安装目录多一个 link「外置运行」）；路径或模式变化后防抖调用 relocationPreflight，
+ *     并可在 Finder 中查看源目录以便实际核查；源目录是预设或应用安装目录时在下方说明「搬走后的影响」
  *  2. 展示体积、条目数、冷区卷信息与风险提示；有提示时须勾选「我已了解风险」
  *  3. 空间不足 / 预检失败 / 冷区未设置时禁止提交
  *  4. 执行 relocate；失败信息直接打印在弹窗内，成功后回调 onDone；
@@ -67,6 +68,9 @@ export function RelocateDialog({
   const effectiveIrreplaceable = fromPreset && irreplaceable;
   // 预设目录「搬走后的影响」：路径改成别的目录后说明不再适用，随之隐藏
   const impact = fromPreset ? getPresetImpact(presetId, t._lang as Lang) : null;
+  // 应用安装目录（/Applications、~/Applications 下）按存储形态给说明；预设说明优先
+  const appImpact = preflight?.appDir ? getAppImpact(mode, preflight.appBundle, t) : null;
+  const shownImpact = impact ?? appImpact;
 
   useEffect(() => {
     const p = sourcePath.trim();
@@ -87,7 +91,12 @@ export function RelocateDialog({
           setChecking(false);
           if (!r.ok) {
             setPreflight(null);
-            setCheckError(r.error ?? '');
+            if (mode === 'link' && !r.appDir) {
+              // 非应用目录不支持外置运行：退回 tar 重新预检，不显示这条报错
+              setMode('tar');
+            } else {
+              setCheckError(r.error ?? '');
+            }
           } else {
             setPreflight(r);
           }
@@ -191,17 +200,8 @@ export function RelocateDialog({
             </div>
           </div>
 
-          {impact && (
-            <div className={`relocation-impact is-${impact.level}`}>
-              <div className="relocation-impact-head">
-                <span className="relocation-impact-title">{t.relocationImpactTitle}</span>
-                <span className={`relocation-impact-tag is-${impact.level}`}>
-                  {t[IMPACT_LEVEL_KEY[impact.level]]}
-                </span>
-              </div>
-              <p className="relocation-impact-text">{impact.text}</p>
-              <p className="relocation-impact-note">{t.relocationImpactQuitNote}</p>
-            </div>
+          {shownImpact && (
+            <RelocationImpactBlock level={shownImpact.level} text={shownImpact.text} t={t} />
           )}
 
           <div className="restore-bundle-row">
@@ -210,7 +210,9 @@ export function RelocateDialog({
               {(
                 [
                   ['tar', t.relocateModeTar, t.relocateModeTarDesc],
-                  ['raw', t.relocateModeRaw, t.relocateModeRawDesc]
+                  ['raw', t.relocateModeRaw, t.relocateModeRawDesc],
+                  // 外置运行只对应用目录开放，预检确认后才出现这个选项
+                  ...(preflight?.appDir ? [['link', t.relocateModeLink, t.relocateModeLinkDesc]] : [])
                 ] as [RelocationStorageMode, string, string][]
               ).map(([value, label, desc]) => (
                 <button
@@ -301,7 +303,7 @@ export function RelocateDialog({
 
           {errMsg && <div className="archive-error">{errMsg}</div>}
 
-          <p className="muted relocation-flow-note">{t.relocateFlowNote}</p>
+          <p className="muted relocation-flow-note">{mode === 'link' ? t.relocateFlowNoteLink : t.relocateFlowNote}</p>
         </div>
 
         <div className="modal-actions">

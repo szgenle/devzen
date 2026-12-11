@@ -2,7 +2,7 @@
  * 极简 i18n：覆盖应用内所有用户可见文案。
  * 新增语言只需添加一个 Record 即可。
  */
-import type { RelocationPresetId } from '@shared/types';
+import type { RelocationPresetId, RelocationStorageMode } from '@shared/types';
 import type { Lang } from './preferences';
 
 const zh: Record<string, string> = {
@@ -371,6 +371,8 @@ const zh: Record<string, string> = {
   coldTotalSize: '合计体积',
   coldPresetsTitle: '常见开发目录',
   coldPresetsEmpty: '未检测到常见的开发目录缓存。',
+  coldPresetCustom: '选择其他目录…',
+  coldPresetCustomDesc: '预设里没有的目录，自己选',
   coldPresetRelocated: '已腾挪',
   coldRecordsTitle: '冷区条目',
   coldEmpty: '冷区还没有任何条目。点击右上角「腾挪目录…」开始。',
@@ -378,6 +380,10 @@ const zh: Record<string, string> = {
   coldStatusOffline: '外接盘未连接',
   coldStatusRestored: '已恢复',
   coldStatusLost: '副本已丢失',
+  coldStatusLinked: '已外置运行',
+  coldStatusLinkMissing: '软链接缺失',
+  coldLinkedTitle: '应用已搬到外接盘，原位置是软链接；外接盘连接时可正常打开。',
+  coldLinkMissingTitle: '原位置没有指向冷区副本的软链接，应用打不开；可「恢复」搬回原位。',
   coldRelocatedAt: '腾挪于',
   coldRestoredAt: '恢复于',
   coldBusy: '处理中…',
@@ -392,6 +398,7 @@ const zh: Record<string, string> = {
   coldVerifyFail: '副本校验失败：{err}',
   coldDeleteCopy: '删除副本',
   coldDeleteCopyConfirm: '删除冷区副本「{name}」？该操作不可恢复。',
+  coldDeleteCopyLinkNote: '原位置的软链接会一并删除，应用将无法打开。',
   coldDeleteCopyForceConfirm:
     '原目录已不存在，这是当前唯一的一份数据。\n\n确定要永久删除冷区副本「{name}」吗？',
   coldDeleteCopyFailed: '删除失败：{err}',
@@ -406,12 +413,19 @@ const zh: Record<string, string> = {
   relocationImpactCache: '纯缓存',
   relocationImpactUnavailable: '恢复前不可用',
   relocationImpactData: '含不可再生的数据',
+  relocationImpactLinked: '外接盘连接时可用',
   relocationImpactQuitNote: '腾挪前先退出正在使用这个目录的程序（IDE、构建进程、包管理器等）。',
+  relocationImpactAppSubject: '这是应用程序（{app}）。',
+  relocationImpactAppDirSubject: '这是应用目录。',
+  relocationImpactAppCold: '搬走后它无法启动：启动台与聚焦搜索找不到它，Cocos Dashboard、Unity Hub 这类启动器会提示找不到该版本。需要时从冷区恢复，路径不变、不用重装。',
+  relocationImpactAppLink: '整目录移到外接盘，原位置留一个软链接，应用照原路径打开；外接盘未连接时打不开（不丢数据），插上即恢复。',
   relocateModeLabel: '存储形态',
   relocateModeTar: 'tar 打包（推荐）',
   relocateModeTarDesc: '完整保留权限、xattr、符号链接与硬链接，恢复时逐项校验。',
   relocateModeRaw: '直接移动（不打包）',
   relocateModeRawDesc: '按原样复制目录，可直接浏览；exFAT 盘会丢失符号链接与部分元数据。',
+  relocateModeLink: '外置运行（原位留软链接）',
+  relocateModeLinkDesc: '整目录移到外接盘，原位置留一个软链接：盘连接时应用照常打开，未连接时打不开（不丢数据）。仅限 /Applications、~/Applications 下的应用目录。',
   relocateNoColdDir: '尚未设置冷区目录。',
   relocateChecking: '正在检查源目录与冷区…',
   relocateSizeLabel: '体积',
@@ -422,9 +436,11 @@ const zh: Record<string, string> = {
   relocateIrreplaceableWarn: '该目录里有丢了就无法重建的内容，请确认冷区磁盘可靠或另有备份。',
   relocateAck: '我已了解上述风险',
   relocateFlowNote: '流程：统计源目录 → 写入冷区副本 → 回读校验 → 删除原目录。任一步失败都不会触碰原目录。',
+  relocateFlowNoteLink: '流程：统计源目录 → 写入冷区副本 → 回读校验 → 删除原目录 → 原位创建软链接。任一步失败都不会触碰原目录。',
   relocateConfirm: '开始腾挪',
   relocateRunning: '正在腾挪…',
   relocateDoneWarning: '副本已写入冷区，但原目录删除未完成：{err}\n可在冷区列表中「重试删除原目录」。',
+  relocateDoneLinkWarning: '副本已写入冷区，但原位软链接未能创建：{err}\n应用暂时打不开，可在冷区列表中「恢复」搬回原位。',
   restoreRelocationTitle: '从冷区恢复',
   restoreRelocationCopyLabel: '冷区副本',
   restoreRelocationKeepCopy: '恢复后保留冷区副本（默认校验通过后删除）',
@@ -433,6 +449,7 @@ const zh: Record<string, string> = {
   restoreRelocationSuccess: '已恢复到：{path}\n冷区副本与记录已删除。',
   restoreRelocationSuccessKept: '已恢复到：{path}\n冷区副本已保留。',
   restoreRelocationFailed: '恢复失败：{err}',
+  restoreRelocationLinkNote: '恢复后原位置的软链接会被真实目录替换，应用回到内置盘。',
   relocationProgressTitle: '正在腾挪到冷区…',
   relocationProgressRestoreTitle: '正在从冷区恢复…',
   relocationPhaseScan: '正在统计源目录…',
@@ -799,6 +816,8 @@ const en: Record<string, string> = {
   coldTotalSize: 'Total size',
   coldPresetsTitle: 'Common dev directories',
   coldPresetsEmpty: 'No common dev directories detected.',
+  coldPresetCustom: 'Choose another directory…',
+  coldPresetCustomDesc: 'Pick any directory not listed above',
   coldPresetRelocated: 'Relocated',
   coldRecordsTitle: 'Cold storage items',
   coldEmpty: 'Nothing in cold storage yet. Click "Relocate a directory…" to start.',
@@ -806,6 +825,10 @@ const en: Record<string, string> = {
   coldStatusOffline: 'Disk offline',
   coldStatusRestored: 'Restored',
   coldStatusLost: 'Copy missing',
+  coldStatusLinked: 'Externalized',
+  coldStatusLinkMissing: 'Symlink missing',
+  coldLinkedTitle: 'The app lives on the external disk and the original location is a symlink; it opens normally while the disk is connected.',
+  coldLinkMissingTitle: 'No symlink at the original location points to the cold copy, so the app cannot open; use "Restore" to move it back.',
   coldRelocatedAt: 'Relocated',
   coldRestoredAt: 'Restored',
   coldBusy: 'Working…',
@@ -820,6 +843,7 @@ const en: Record<string, string> = {
   coldVerifyFail: 'Copy verification failed: {err}',
   coldDeleteCopy: 'Delete copy',
   coldDeleteCopyConfirm: 'Delete cold copy "{name}"? This cannot be undone.',
+  coldDeleteCopyLinkNote: 'The symlink at the original location will be removed too, so the app will no longer open.',
   coldDeleteCopyForceConfirm:
     'The original directory no longer exists; this copy is the only remaining data.\n\nPermanently delete "{name}"?',
   coldDeleteCopyFailed: 'Delete failed: {err}',
@@ -834,12 +858,19 @@ const en: Record<string, string> = {
   relocationImpactCache: 'Cache only',
   relocationImpactUnavailable: 'Unavailable until restored',
   relocationImpactData: 'Holds irreplaceable data',
+  relocationImpactLinked: 'Usable while disk connected',
   relocationImpactQuitNote: 'Quit any app that uses this directory first (IDEs, build processes, package managers).',
+  relocationImpactAppSubject: 'This is an application ({app}).',
+  relocationImpactAppDirSubject: 'This is an application directory.',
+  relocationImpactAppCold: 'Once moved it cannot launch: Launchpad and Spotlight will not find it, and launchers such as Cocos Dashboard or Unity Hub will report the version as missing. Restore it from cold storage when needed — same path, no reinstall.',
+  relocationImpactAppLink: 'The whole directory moves to the external disk with a symlink left in place, so the app opens from its original path; while the disk is disconnected it will not open (no data loss) and comes back once reconnected.',
   relocateModeLabel: 'Storage mode',
   relocateModeTar: 'tar archive (recommended)',
   relocateModeTarDesc: 'Preserves permissions, xattrs, symlinks and hard links; verified item by item on restore.',
   relocateModeRaw: 'Raw copy (no archive)',
   relocateModeRawDesc: 'Copies the directory as-is so it stays browsable; exFAT disks lose symlinks and some metadata.',
+  relocateModeLink: 'External, keep a symlink',
+  relocateModeLinkDesc: 'Moves the whole directory to the external disk and leaves a symlink in place: the app opens normally while the disk is connected and fails to open when it is not (no data loss). App directories under /Applications or ~/Applications only.',
   relocateNoColdDir: 'Cold storage directory is not set.',
   relocateChecking: 'Checking source directory and cold storage…',
   relocateSizeLabel: 'Size',
@@ -850,9 +881,11 @@ const en: Record<string, string> = {
   relocateIrreplaceableWarn: 'This directory holds content that cannot be rebuilt if lost. Make sure cold storage is reliable or keep another backup.',
   relocateAck: 'I understand the risks above',
   relocateFlowNote: 'Flow: scan source → write cold copy → verify → remove original. If any step fails, the original is left untouched.',
+  relocateFlowNoteLink: 'Flow: scan source → write cold copy → verify → remove original → create symlink in place. If any step fails, the original is left untouched.',
   relocateConfirm: 'Relocate',
   relocateRunning: 'Relocating…',
   relocateDoneWarning: 'The cold copy is in place, but removing the original failed: {err}\nUse "Retry removing original" in the cold storage list.',
+  relocateDoneLinkWarning: 'The cold copy is in place, but the symlink could not be created: {err}\nThe app cannot open for now; use "Restore" in the cold storage list to move it back.',
   restoreRelocationTitle: 'Restore from cold storage',
   restoreRelocationCopyLabel: 'Cold copy',
   restoreRelocationKeepCopy: 'Keep the cold copy after restore (deleted by default once verified)',
@@ -861,6 +894,7 @@ const en: Record<string, string> = {
   restoreRelocationSuccess: 'Restored to: {path}\nCold copy and record removed.',
   restoreRelocationSuccessKept: 'Restored to: {path}\nCold copy kept.',
   restoreRelocationFailed: 'Restore failed: {err}',
+  restoreRelocationLinkNote: 'After the restore, the symlink at the original location is replaced by the real directory and the app returns to the internal disk.',
   relocationProgressTitle: 'Relocating to cold storage…',
   relocationProgressRestoreTitle: 'Restoring from cold storage…',
   relocationPhaseScan: 'Scanning source directory…',
@@ -889,7 +923,7 @@ export function getMessages(lang: Lang): Messages {
 // ---------------- 常见开发目录：搬走后的影响 ----------------
 
 /** 影响等级：cache = 只是缓存，下次用到自动重建；unavailable = 恢复前相关功能不可用；data = 含不会自动重建的数据 */
-export type RelocationImpactLevel = 'cache' | 'unavailable' | 'data';
+export type RelocationImpactLevel = 'cache' | 'unavailable' | 'data' | 'linked';
 
 export interface RelocationImpact {
   level: RelocationImpactLevel;
@@ -901,7 +935,8 @@ export interface RelocationImpact {
 export const IMPACT_LEVEL_KEY: Record<RelocationImpactLevel, string> = {
   cache: 'relocationImpactCache',
   unavailable: 'relocationImpactUnavailable',
-  data: 'relocationImpactData'
+  data: 'relocationImpactData',
+  linked: 'relocationImpactLinked'
 };
 
 /**
@@ -1288,4 +1323,22 @@ export function getPresetImpact(
 ): RelocationImpact | null {
   if (!id) return null;
   return PRESET_IMPACT[lang][id];
+}
+
+/**
+ * 应用安装目录（/Applications、~/Applications 下）「搬走后的影响」，按存储形态区分：
+ * 进冷区 → 恢复前不可用；外置运行（link）→ 软链接指回副本，外接盘连接时可用。
+ * 说明文字与预设不同，走普通文案键（appBundle 为主进程预检查到的 .app 名，为空时按目录描述）
+ */
+export function getAppImpact(
+  mode: RelocationStorageMode,
+  appBundle: string | null,
+  t: Messages
+): RelocationImpact {
+  const subject = appBundle
+    ? t.relocationImpactAppSubject.replace('{app}', appBundle)
+    : t.relocationImpactAppDirSubject;
+  return mode === 'link'
+    ? { level: 'linked', text: subject + t.relocationImpactAppLink }
+    : { level: 'unavailable', text: subject + t.relocationImpactAppCold };
 }

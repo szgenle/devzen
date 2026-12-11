@@ -18,6 +18,7 @@ interface Props {
  *  - 默认恢复到 originalPath，可一键采用或「选其他位置」
  *  - 「恢复后保留冷区副本」默认不勾：校验通过后删除副本与记录
  *  - 不在这里做存在/为空校验，主进程恢复入口会拒绝并把错误传回
+ *  - link 形态（外置运行）额外说明：恢复后原位软链接被真实目录替换
  */
 export function RestoreRelocationDialog({ record, t, busy, onConfirm, onCancel }: Props) {
   const [targetDir, setTargetDir] = useState(record.originalPath);
@@ -81,6 +82,11 @@ export function RestoreRelocationDialog({ record, t, busy, onConfirm, onCancel }
             </div>
           </div>
         </div>
+
+        {/* link 形态：恢复到原位会用真实目录替换软链接，应用回到内置盘 */}
+        {record.storageMode === 'link' && (
+          <div className="muted small restore-bundle-hint">{t.restoreRelocationLinkNote}</div>
+        )}
 
         <label className="relocation-ack">
           <input

@@ -313,10 +313,14 @@ export function registerIpcHandlers(): void {
     return listRelocationPresets();
   });
 
+  // 渲染层传来的形态只认 raw / link，其余一律按 tar
+  const normalizeStorageMode = (mode: RelocationStorageMode): RelocationStorageMode =>
+    mode === 'raw' || mode === 'link' ? mode : 'tar';
+
   ipcMain.handle(
     IpcChannels.RelocationPreflight,
     async (_event, sourcePath: string, storageMode: RelocationStorageMode) => {
-      return relocationPreflight(sourcePath, storageMode === 'raw' ? 'raw' : 'tar');
+      return relocationPreflight(sourcePath, normalizeStorageMode(storageMode));
     }
   );
 
@@ -331,7 +335,7 @@ export function registerIpcHandlers(): void {
       const sender = event.sender;
       return relocate(
         sourcePath,
-        storageMode === 'raw' ? 'raw' : 'tar',
+        normalizeStorageMode(storageMode),
         typeof presetId === 'string' ? presetId : null,
         (p: RelocationProgress) => {
           if (!sender.isDestroyed()) sender.send(IpcChannels.RelocationProgress, p);

@@ -990,25 +990,47 @@ export function App() {
   const handleOpenColdStorage = useCallback(() => setView('cold'), []);
   const handleBackFromColdStorage = useCallback(() => setView('home'), []);
 
-  /** 打开腾挪对话框；preset 为 null 表示自选目录 */
-  const handleOpenRelocate = useCallback((preset: RelocationPreset | null) => {
+  /** 打开腾挪对话框（预设入口），带入预设路径 */
+  const handleOpenRelocate = useCallback((preset: RelocationPreset) => {
     setRelocateTarget({
-      path: preset?.path ?? '',
-      presetId: preset?.id ?? null,
-      irreplaceable: preset?.irreplaceable ?? false
+      path: preset.path,
+      presetId: preset.id,
+      irreplaceable: preset.irreplaceable
     });
   }, []);
+
+  /**
+   * 自选目录腾挪：先弹系统选择框，选中后再打开腾挪对话框。
+   * 选中的目录恰好是某个预设时按预设处理，「搬走后的影响」说明和强制确认不会因为换了个入口就丢。
+   */
+  const handlePickRelocateDir = useCallback(async () => {
+    try {
+      const dir = await window.devzen.pickDir(t.relocateDialogTitle);
+      if (!dir) return;
+      const trimSlash = (p: string) => p.replace(/\/+$/, '');
+      const preset = relocationPresets.find((p) => trimSlash(p.path) === trimSlash(dir));
+      setRelocateTarget({
+        path: dir,
+        presetId: preset?.id ?? null,
+        irreplaceable: preset?.irreplaceable ?? false
+      });
+    } catch {
+      // 选择框打不开时按取消处理，不打断当前页面
+    }
+  }, [t, relocationPresets]);
 
   /** 腾挪成功：关对话框、刷新列表；删源未完成时给警告 + 权限引导 */
   const handleRelocateDone = useCallback(
     async (result: RelocateResult) => {
       setRelocateTarget(null);
       if (result.warning) {
-        alertWithPermHint(t.relocateDoneWarning.replace('{err}', result.warning), result.errorCode);
+        // link 形态建链失败的善后入口是「恢复」，与删源失败的「重试删除」不同
+        const template = result.warningKind === 'link-failed' ? t.relocateDoneLinkWarning : t.relocateDoneWarning;
+        alertWithPermHint(template.replace('{err}', result.warning), result.errorCode);
       }
       await refreshRelocations();
     },
-    [alertWithPermHint, refreshRelocations, t.relocateDoneWarning]
+    [alertWithPermHint, refreshRelocations, t.relocateDoneLinkWarning, t.relocateDoneWarning]
   );
 
   /** 打开从冷区恢复的对话框 */
@@ -1071,7 +1093,9 @@ export function App() {
   /** 删除冷区副本：主进程会在「副本是唯一一份数据」时拒绝，此时二次确认后强制删除 */
   const handleDeleteRelocationCopy = useCallback(
     async (record: RelocationRecord) => {
-      const ok = window.confirm(t.coldDeleteCopyConfirm.replace('{name}', record.name));
+      // link 形态（外置运行）：删副本会连带摘掉原位软链接，确认框里要说清楚
+      const linkNote = record.storageMode === 'link' ? `\n${t.coldDeleteCopyLinkNote}` : '';
+      const ok = window.confirm(t.coldDeleteCopyConfirm.replace('{name}', record.name) + linkNote);
       if (!ok) return;
       setRelocationBusyId(record.id);
       try {
@@ -1080,7 +1104,7 @@ export function App() {
         } catch (e) {
           const msg = ipcErrorMessage(e);
           const force = window.confirm(
-            `${msg}\n\n${t.coldDeleteCopyForceConfirm.replace('{name}', record.name)}`
+            `${msg}\n\n${t.coldDeleteCopyForceConfirm.replace('{name}', record.name)}${linkNote}`
           );
           if (!force) return;
           await window.devzen.deleteRelocationCopy(record.id, true);
@@ -1092,7 +1116,13 @@ export function App() {
         setRelocationBusyId(null);
       }
     },
-    [refreshRelocations, t.coldDeleteCopyConfirm, t.coldDeleteCopyForceConfirm, t.coldDeleteCopyFailed]
+    [
+      refreshRelocations,
+      t.coldDeleteCopyConfirm,
+      t.coldDeleteCopyForceConfirm,
+      t.coldDeleteCopyFailed,
+      t.coldDeleteCopyLinkNote
+    ]
   );
 
   /** 重试删除原目录（腾挪时删源失败的补救） */
@@ -1187,6 +1217,7 @@ export function App() {
           onRefresh={refreshRelocations}
           onOpenSettings={handleOpenSettings}
           onRelocate={handleOpenRelocate}
+          onPickCustomDir={handlePickRelocateDir}
           onRestore={handleOpenRestoreRelocation}
           onVerify={handleVerifyRelocation}
           onDeleteCopy={handleDeleteRelocationCopy}
