@@ -376,7 +376,7 @@ export type RelocationPresetCategory =
 
 /**
  * 常见开发目录预设 id。主进程的预设定义（src/main/core/relocation-presets.ts）和渲染层的
- * 「搬走后的影响」说明（src/renderer/src/utils/i18n.ts）都以它为键：新增预设时两边都必须补上，否则 TS 报错。
+ * 展示名与「搬走后的影响」说明（src/renderer/src/utils/i18n.ts）都以它为键：新增预设时两边都必须补上，否则 TS 报错。
  */
 export type RelocationPresetId =
   | 'android-sdk'
@@ -422,11 +422,9 @@ export type RelocationPresetId =
   | 'torch'
   | 'jetbrains-cache';
 
-/** 预设的常见开发目录 */
+/** 预设的常见开发目录；展示名由渲染层按 id 取（i18n 的 getPresetLabel），随界面语言切换 */
 export interface RelocationPreset {
   id: RelocationPresetId;
-  /** 展示名 */
-  label: string;
   category: RelocationPresetCategory;
   /** 本机绝对路径 */
   path: string;

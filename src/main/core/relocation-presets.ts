@@ -13,12 +13,11 @@ import type { RelocationPresetCategory, RelocationPresetId } from '@shared/types
  *      ~/.cargo 只收 registry 与 git（bin 里的工具链本体不能动）
  *  - 路径全部相对家目录；不存在的预设由列表阶段过滤掉。目录名带版本号时（如 AndroidStudio2025.3）
  *    末段写成 "前缀*"，取版本最新的一个
- *  - 每个预设「搬走后有什么影响」的说明在渲染层 utils/i18n.ts，以 id 为键，缺一条 TS 就会报错
+ *  - 展示名和「搬走后有什么影响」的说明都在渲染层 utils/i18n.ts，以 id 为键，缺一条 TS 就会报错
  */
 
 interface PresetDef {
   id: RelocationPresetId;
-  label: string;
   category: RelocationPresetCategory;
   /** 相对家目录的路径；末段以 * 结尾表示父目录下以该前缀开头的子目录（目录名带版本号时用） */
   rel: string;
@@ -33,67 +32,67 @@ interface PresetDef {
 
 export const PRESET_DEFS: PresetDef[] = [
   // ---- 移动开发 ----
-  { id: 'android-sdk', label: 'Android SDK', category: 'mobile', rel: 'Library/Android/sdk' },
-  { id: 'android-avd', label: 'Android 模拟器镜像', category: 'mobile', rel: '.android/avd' },
+  { id: 'android-sdk', category: 'mobile', rel: 'Library/Android/sdk' },
+  { id: 'android-avd', category: 'mobile', rel: '.android/avd' },
   // 系统目录带版本号（~/Library/Caches/Google/AndroidStudio2025.3 这种），用前缀匹配取最新版。
   // 里面有 Local History，丢了无法重建，所以强制确认
-  { id: 'android-studio-cache', label: 'Android Studio 缓存', category: 'mobile', rel: 'Library/Caches/Google/AndroidStudio*', irreplaceable: true },
-  { id: 'gradle-caches', label: 'Gradle 缓存', category: 'mobile', rel: '.gradle/caches' },
-  { id: 'gradle-wrapper', label: 'Gradle Wrapper 发行版', category: 'mobile', rel: '.gradle/wrapper/dists' },
+  { id: 'android-studio-cache', category: 'mobile', rel: 'Library/Caches/Google/AndroidStudio*', irreplaceable: true },
+  { id: 'gradle-caches', category: 'mobile', rel: '.gradle/caches' },
+  { id: 'gradle-wrapper', category: 'mobile', rel: '.gradle/wrapper/dists' },
 
   // ---- Apple 生态 ----
-  { id: 'xcode-derived-data', label: 'Xcode DerivedData', category: 'apple', rel: 'Library/Developer/Xcode/DerivedData' },
-  { id: 'xcode-device-support', label: 'Xcode 设备支持文件', category: 'apple', rel: 'Library/Developer/Xcode/iOS DeviceSupport' },
-  { id: 'xcode-archives', label: 'Xcode 归档', category: 'apple', rel: 'Library/Developer/Xcode/Archives', irreplaceable: true },
-  { id: 'simulator-caches', label: '模拟器缓存', category: 'apple', rel: 'Library/Developer/CoreSimulator/Caches' },
-  { id: 'cocoapods-specs', label: 'CocoaPods Specs 仓库', category: 'apple', rel: '.cocoapods' },
-  { id: 'cocoapods-cache', label: 'CocoaPods 缓存', category: 'apple', rel: 'Library/Caches/CocoaPods' },
+  { id: 'xcode-derived-data', category: 'apple', rel: 'Library/Developer/Xcode/DerivedData' },
+  { id: 'xcode-device-support', category: 'apple', rel: 'Library/Developer/Xcode/iOS DeviceSupport' },
+  { id: 'xcode-archives', category: 'apple', rel: 'Library/Developer/Xcode/Archives', irreplaceable: true },
+  { id: 'simulator-caches', category: 'apple', rel: 'Library/Developer/CoreSimulator/Caches' },
+  { id: 'cocoapods-specs', category: 'apple', rel: '.cocoapods' },
+  { id: 'cocoapods-cache', category: 'apple', rel: 'Library/Caches/CocoaPods' },
   // 两个版本各自的 Package Manager 全局缓存：Unity 6 起换到了 ~/Library/Caches/Unity/upm
-  { id: 'unity-cache', label: 'Unity 包缓存（2022 及更早）', category: 'apple', rel: 'Library/Unity/cache' },
-  { id: 'unity-upm-cache', label: 'Unity 包缓存（Unity 6+）', category: 'apple', rel: 'Library/Caches/Unity/upm' },
-  { id: 'godot-templates', label: 'Godot 导出模板', category: 'apple', rel: 'Library/Application Support/Godot/export_templates' },
+  { id: 'unity-cache', category: 'apple', rel: 'Library/Unity/cache' },
+  { id: 'unity-upm-cache', category: 'apple', rel: 'Library/Caches/Unity/upm' },
+  { id: 'godot-templates', category: 'apple', rel: 'Library/Application Support/Godot/export_templates' },
 
   // ---- 前端 ----
-  { id: 'npm-cache', label: 'npm 缓存', category: 'web', rel: '.npm/_cacache' },
-  { id: 'pnpm-store', label: 'pnpm store', category: 'web', rel: 'Library/pnpm/store' },
-  { id: 'pnpm-cache', label: 'pnpm 缓存', category: 'web', rel: 'Library/Caches/pnpm' },
-  { id: 'yarn-cache', label: 'Yarn 缓存', category: 'web', rel: 'Library/Caches/Yarn' },
-  { id: 'bun-cache', label: 'bun 缓存', category: 'web', rel: '.bun/install/cache' },
-  { id: 'electron-cache', label: 'Electron 下载缓存', category: 'web', rel: 'Library/Caches/electron' },
-  { id: 'electron-builder-cache', label: 'electron-builder 缓存', category: 'web', rel: 'Library/Caches/electron-builder' },
-  { id: 'playwright', label: 'Playwright 浏览器', category: 'web', rel: 'Library/Caches/ms-playwright' },
-  { id: 'puppeteer', label: 'Puppeteer 浏览器', category: 'web', rel: '.cache/puppeteer' },
+  { id: 'npm-cache', category: 'web', rel: '.npm/_cacache' },
+  { id: 'pnpm-store', category: 'web', rel: 'Library/pnpm/store' },
+  { id: 'pnpm-cache', category: 'web', rel: 'Library/Caches/pnpm' },
+  { id: 'yarn-cache', category: 'web', rel: 'Library/Caches/Yarn' },
+  { id: 'bun-cache', category: 'web', rel: '.bun/install/cache' },
+  { id: 'electron-cache', category: 'web', rel: 'Library/Caches/electron' },
+  { id: 'electron-builder-cache', category: 'web', rel: 'Library/Caches/electron-builder' },
+  { id: 'playwright', category: 'web', rel: 'Library/Caches/ms-playwright' },
+  { id: 'puppeteer', category: 'web', rel: '.cache/puppeteer' },
 
   // ---- 后端 ----
-  { id: 'maven', label: 'Maven 本地仓库', category: 'backend', rel: '.m2/repository' },
-  { id: 'cargo-registry', label: 'Cargo 注册表缓存', category: 'backend', rel: '.cargo/registry' },
-  { id: 'cargo-git', label: 'Cargo git 依赖', category: 'backend', rel: '.cargo/git' },
-  { id: 'rustup-toolchains', label: 'Rust 工具链', category: 'backend', rel: '.rustup/toolchains' },
-  { id: 'go-mod', label: 'Go 模块缓存', category: 'backend', rel: 'go/pkg/mod' },
-  { id: 'go-build', label: 'Go 构建缓存', category: 'backend', rel: 'Library/Caches/go-build' },
-  { id: 'nuget', label: 'NuGet 包缓存', category: 'backend', rel: '.nuget/packages' },
-  { id: 'homebrew-cache', label: 'Homebrew 下载缓存', category: 'backend', rel: 'Library/Caches/Homebrew' },
-  { id: 'konan', label: 'Kotlin/Native 工具链', category: 'backend', rel: '.konan' },
+  { id: 'maven', category: 'backend', rel: '.m2/repository' },
+  { id: 'cargo-registry', category: 'backend', rel: '.cargo/registry' },
+  { id: 'cargo-git', category: 'backend', rel: '.cargo/git' },
+  { id: 'rustup-toolchains', category: 'backend', rel: '.rustup/toolchains' },
+  { id: 'go-mod', category: 'backend', rel: 'go/pkg/mod' },
+  { id: 'go-build', category: 'backend', rel: 'Library/Caches/go-build' },
+  { id: 'nuget', category: 'backend', rel: '.nuget/packages' },
+  { id: 'homebrew-cache', category: 'backend', rel: 'Library/Caches/Homebrew' },
+  { id: 'konan', category: 'backend', rel: '.konan' },
 
   // ---- Python 环境 ----
-  { id: 'pip-cache', label: 'pip 缓存', category: 'python', rel: 'Library/Caches/pip' },
-  { id: 'uv-cache', label: 'uv 缓存', category: 'python', rel: '.cache/uv' },
-  { id: 'pyenv-versions', label: 'pyenv Python 版本', category: 'python', rel: '.pyenv/versions' },
-  { id: 'miniconda-envs', label: 'Miniconda 环境', category: 'python', rel: 'miniconda3/envs' },
-  { id: 'anaconda-envs', label: 'Anaconda 环境', category: 'python', rel: 'anaconda3/envs' },
-  { id: 'virtualenvs', label: 'virtualenvwrapper 环境', category: 'python', rel: '.virtualenvs' },
+  { id: 'pip-cache', category: 'python', rel: 'Library/Caches/pip' },
+  { id: 'uv-cache', category: 'python', rel: '.cache/uv' },
+  { id: 'pyenv-versions', category: 'python', rel: '.pyenv/versions' },
+  { id: 'miniconda-envs', category: 'python', rel: 'miniconda3/envs' },
+  { id: 'anaconda-envs', category: 'python', rel: 'anaconda3/envs' },
+  { id: 'virtualenvs', category: 'python', rel: '.virtualenvs' },
 
   // ---- AI / 模型 ----
-  { id: 'ollama-models', label: 'Ollama 模型', category: 'ai', rel: '.ollama/models' },
-  { id: 'huggingface', label: 'Hugging Face 模型缓存', category: 'ai', rel: '.cache/huggingface/hub' },
-  { id: 'torch', label: 'PyTorch 模型缓存', category: 'ai', rel: '.cache/torch' },
+  { id: 'ollama-models', category: 'ai', rel: '.ollama/models' },
+  { id: 'huggingface', category: 'ai', rel: '.cache/huggingface/hub' },
+  { id: 'torch', category: 'ai', rel: '.cache/torch' },
 
   // ---- 工具 ----
   // 各版本 IDE 的系统目录都在这里，其中有 Local History，丢了无法重建，所以强制确认
-  { id: 'jetbrains-cache', label: 'JetBrains IDE 缓存', category: 'tools', rel: 'Library/Caches/JetBrains', irreplaceable: true }
+  { id: 'jetbrains-cache', category: 'tools', rel: 'Library/Caches/JetBrains', irreplaceable: true }
 ];
 
-/** 按 id 查预设定义（用于给记录标 presetId 以及渲染层取 label） */
+/** 按 id 查预设定义 */
 export function findPresetDef(id: string | null | undefined): PresetDef | null {
   if (!id) return null;
   return PRESET_DEFS.find((p) => p.id === id) ?? null;

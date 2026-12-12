@@ -5,7 +5,7 @@ import type {
   RelocationRecord,
   RelocationStatus
 } from '@shared/types';
-import { IMPACT_LEVEL_KEY, getPresetImpact, type Messages } from '../utils/i18n';
+import { IMPACT_LEVEL_KEY, getPresetImpact, getPresetLabel, type Messages } from '../utils/i18n';
 import { shortenPath, formatRelative, formatBytes } from '../utils/format';
 
 interface Props {
@@ -276,7 +276,7 @@ export function ColdStorageScreen({
                   title={impact ? `${p.path}\n\n${impact.text}` : p.path}
                 >
                   <span className="cold-preset-label">
-                    {p.label}
+                    {getPresetLabel(p.id, lang)}
                     {p.relocated && ` · ${t.coldPresetRelocated}`}
                     {impact && (
                       <span className={`relocation-impact-tag is-${impact.level}`}>

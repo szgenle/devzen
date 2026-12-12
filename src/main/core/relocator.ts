@@ -1486,7 +1486,6 @@ export async function listRelocationPresets(): Promise<RelocationPreset[]> {
             );
       return {
         id: def.id,
-        label: def.label,
         category: def.category,
         path: hit?.originalPath ?? current ?? path.join(home, ...def.rel.split('/')),
         exists: !hit && current != null,

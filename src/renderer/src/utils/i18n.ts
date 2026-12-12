@@ -920,7 +920,138 @@ export function getMessages(lang: Lang): Messages {
   return messages[lang] ?? messages.zh;
 }
 
-// ---------------- 常见开发目录：搬走后的影响 ----------------
+// ---------------- 常见开发目录：展示名、搬走后的影响 ----------------
+
+/**
+ * 预设的展示名，以预设 id 为键，缺任何一条 TS 就会报错（和下面的影响说明一样）。
+ * 名称跟着界面语言走；语言偏好只存在渲染层（localStorage），主进程不知道当前语言，
+ * 所以名称放在这里按语言取，不写进主进程的预设定义随数据下发。
+ */
+const PRESET_LABEL_ZH: Record<RelocationPresetId, string> = {
+  // ---- 移动开发 ----
+  'android-sdk': 'Android SDK',
+  'android-avd': 'Android 模拟器镜像',
+  'android-studio-cache': 'Android Studio 缓存',
+  'gradle-caches': 'Gradle 缓存',
+  'gradle-wrapper': 'Gradle Wrapper 发行版',
+
+  // ---- Apple 生态 ----
+  'xcode-derived-data': 'Xcode DerivedData',
+  'xcode-device-support': 'Xcode 设备支持文件',
+  'xcode-archives': 'Xcode 归档',
+  'simulator-caches': '模拟器缓存',
+  'cocoapods-specs': 'CocoaPods Specs 仓库',
+  'cocoapods-cache': 'CocoaPods 缓存',
+  'unity-cache': 'Unity 包缓存（2022 及更早）',
+  'unity-upm-cache': 'Unity 包缓存（Unity 6+）',
+  'godot-templates': 'Godot 导出模板',
+
+  // ---- 前端 ----
+  'npm-cache': 'npm 缓存',
+  'pnpm-store': 'pnpm store',
+  'pnpm-cache': 'pnpm 缓存',
+  'yarn-cache': 'Yarn 缓存',
+  'bun-cache': 'bun 缓存',
+  'electron-cache': 'Electron 下载缓存',
+  'electron-builder-cache': 'electron-builder 缓存',
+  'playwright': 'Playwright 浏览器',
+  'puppeteer': 'Puppeteer 浏览器',
+
+  // ---- 后端 ----
+  'maven': 'Maven 本地仓库',
+  'cargo-registry': 'Cargo 注册表缓存',
+  'cargo-git': 'Cargo git 依赖',
+  'rustup-toolchains': 'Rust 工具链',
+  'go-mod': 'Go 模块缓存',
+  'go-build': 'Go 构建缓存',
+  'nuget': 'NuGet 包缓存',
+  'homebrew-cache': 'Homebrew 下载缓存',
+  'konan': 'Kotlin/Native 工具链',
+
+  // ---- Python 环境 ----
+  'pip-cache': 'pip 缓存',
+  'uv-cache': 'uv 缓存',
+  'pyenv-versions': 'pyenv Python 版本',
+  'miniconda-envs': 'Miniconda 环境',
+  'anaconda-envs': 'Anaconda 环境',
+  'virtualenvs': 'virtualenvwrapper 环境',
+
+  // ---- AI / 模型 ----
+  'ollama-models': 'Ollama 模型',
+  'huggingface': 'Hugging Face 模型缓存',
+  'torch': 'PyTorch 模型缓存',
+
+  // ---- 工具 ----
+  'jetbrains-cache': 'JetBrains IDE 缓存'
+};
+
+const PRESET_LABEL_EN: Record<RelocationPresetId, string> = {
+  // ---- 移动开发 ----
+  'android-sdk': 'Android SDK',
+  'android-avd': 'Android emulators (AVD)',
+  'android-studio-cache': 'Android Studio caches',
+  'gradle-caches': 'Gradle cache',
+  'gradle-wrapper': 'Gradle Wrapper distributions',
+
+  // ---- Apple 生态 ----
+  'xcode-derived-data': 'Xcode DerivedData',
+  'xcode-device-support': 'Xcode device support files',
+  'xcode-archives': 'Xcode archives',
+  'simulator-caches': 'Simulator caches',
+  'cocoapods-specs': 'CocoaPods Specs repo',
+  'cocoapods-cache': 'CocoaPods cache',
+  'unity-cache': 'Unity package cache (2022 and earlier)',
+  'unity-upm-cache': 'Unity package cache (Unity 6+)',
+  'godot-templates': 'Godot export templates',
+
+  // ---- 前端 ----
+  'npm-cache': 'npm cache',
+  'pnpm-store': 'pnpm store',
+  'pnpm-cache': 'pnpm cache',
+  'yarn-cache': 'Yarn cache',
+  'bun-cache': 'bun cache',
+  'electron-cache': 'Electron download cache',
+  'electron-builder-cache': 'electron-builder cache',
+  'playwright': 'Playwright browsers',
+  'puppeteer': 'Puppeteer browsers',
+
+  // ---- 后端 ----
+  'maven': 'Maven local repository',
+  'cargo-registry': 'Cargo registry cache',
+  'cargo-git': 'Cargo git dependencies',
+  'rustup-toolchains': 'Rust toolchains',
+  'go-mod': 'Go module cache',
+  'go-build': 'Go build cache',
+  'nuget': 'NuGet package cache',
+  'homebrew-cache': 'Homebrew download cache',
+  'konan': 'Kotlin/Native toolchain',
+
+  // ---- Python 环境 ----
+  'pip-cache': 'pip cache',
+  'uv-cache': 'uv cache',
+  'pyenv-versions': 'pyenv Python versions',
+  'miniconda-envs': 'Miniconda environments',
+  'anaconda-envs': 'Anaconda environments',
+  'virtualenvs': 'virtualenvwrapper environments',
+
+  // ---- AI / 模型 ----
+  'ollama-models': 'Ollama models',
+  'huggingface': 'Hugging Face model cache',
+  'torch': 'PyTorch model cache',
+
+  // ---- 工具 ----
+  'jetbrains-cache': 'JetBrains IDE caches'
+};
+
+const PRESET_LABEL: Record<Lang, Record<RelocationPresetId, string>> = {
+  zh: PRESET_LABEL_ZH,
+  en: PRESET_LABEL_EN
+};
+
+/** 预设目录的展示名 */
+export function getPresetLabel(id: RelocationPresetId, lang: Lang): string {
+  return PRESET_LABEL[lang][id];
+}
 
 /** 影响等级：cache = 只是缓存，下次用到自动重建；unavailable = 恢复前相关功能不可用；data = 含不会自动重建的数据 */
 export type RelocationImpactLevel = 'cache' | 'unavailable' | 'data' | 'linked';
