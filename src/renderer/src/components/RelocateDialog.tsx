@@ -74,15 +74,19 @@ export function RelocateDialog({
 
   useEffect(() => {
     const p = sourcePath.trim();
+    // 序号在早退分支之前就自增：清空路径 / 冷区未设置时也要作废在飞的旧请求，
+    // 否则旧结果会回填到一个已经不需要预检的输入上
+    const seq = ++seqRef.current;
     setPreflight(null);
     setCheckError(null);
+    // 上一次执行失败的红字只对旧路径有意义，路径或存储形态一变就复位
+    setErrMsg('');
     setAck(false);
     if (!hasColdDir || !p) {
       setChecking(false);
       return;
     }
     setChecking(true);
-    const seq = ++seqRef.current;
     const timer = setTimeout(() => {
       window.devzen
         .relocationPreflight(p, mode)
@@ -134,12 +138,14 @@ export function RelocateDialog({
 
   const revealSource = () => {
     const p = sourcePath.trim();
-    if (p) window.devzen.revealInFinder(p);
+    // revealInFinder 对不存在 / 无权限的路径本身就是无反应，失败时静默忽略，避免未捕获的 rejection
+    if (p) void window.devzen.revealInFinder(p).catch(() => {});
   };
 
   const run = async () => {
     const p = sourcePath.trim();
-    if (!p) return;
+    // running 只用来挡按钮，状态生效前仍有极小的双发窗口，这里兜底
+    if (!p || running) return;
     setRunning(true);
     setErrMsg('');
     try {
@@ -168,7 +174,12 @@ export function RelocateDialog({
 
   return (
     <div className="modal-mask" onClick={running ? undefined : onClose}>
-      <div className="modal relocation-modal" role="dialog" aria-modal="true">
+      <div
+        className="modal relocation-modal"
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+      >
         <h3 className="modal-title">{t.relocateDialogTitle}</h3>
 
         <div className="relocation-body">
