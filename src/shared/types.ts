@@ -2,6 +2,12 @@
  * 共享类型：主进程与渲染进程通过 IPC 交换的数据形态。
  */
 
+/**
+ * 界面语言。偏好只存在渲染层（localStorage），主进程不知道当前用的是哪种；
+ * 需要出面向用户的文案时（冷区腾挪的预检警告、失败原因等），由渲染层随每次 IPC 调用传入。
+ */
+export type UiLang = 'zh' | 'en';
+
 /** 项目所属生态的唯一标识 */
 export type EcosystemId =
   | 'node'
@@ -599,28 +605,29 @@ export interface DevZenAPI {
   onBundleProgress(cb: (p: BundleProgress) => void): () => void;
 
   // ---------------- 冷区腾挪（relocation） ----------------
+  // 本组的 lang 为当前界面语言（UiLang）：主进程产生的提示与报错据此取中英文，缺省不保证语言
   /** 冷区目录设置与所在卷信息（外接盘是否连接、剩余空间） */
   getColdStorageInfo(): Promise<ColdStorageInfo>;
   /** 设置冷区目录；若同一块卷（UUID 相同）下已有旧记录会一并改指向新目录，返回迁移条数 */
-  setColdStorageDir(dir: string): Promise<{ settings: AppSettings; remapped: number }>;
+  setColdStorageDir(dir: string, lang: UiLang): Promise<{ settings: AppSettings; remapped: number }>;
   /** 打开系统目录选择对话框挑选冷区目录 */
-  pickColdStorageDir(): Promise<string | null>;
+  pickColdStorageDir(lang: UiLang): Promise<string | null>;
   /** 列出常见开发目录预设（刷新 exists / relocated） */
   listRelocationPresets(): Promise<RelocationPreset[]>;
   /** 腾挪前预检：统计体积、检查冷区卷、给出风险提示 */
-  relocationPreflight(sourcePath: string, storageMode: RelocationStorageMode): Promise<RelocationPreflightResult>;
+  relocationPreflight(sourcePath: string, storageMode: RelocationStorageMode, lang: UiLang): Promise<RelocationPreflightResult>;
   /** 腾挪：写入冷区 → 校验 → 删除原目录（任一步失败都不动原目录） */
-  relocate(sourcePath: string, storageMode: RelocationStorageMode, presetId: string | null): Promise<RelocateResult>;
+  relocate(sourcePath: string, storageMode: RelocationStorageMode, presetId: string | null, lang: UiLang): Promise<RelocateResult>;
   /** 列出全部腾挪记录（自动刷新 status / originalExists / copyPath） */
   listRelocations(): Promise<RelocationRecord[]>;
   /** 恢复到目标目录（不存在则创建；存在且非空则报错） */
-  restoreRelocation(id: string, targetDir: string, keepCopy: boolean): Promise<RestoreRelocationResult>;
+  restoreRelocation(id: string, targetDir: string, keepCopy: boolean, lang: UiLang): Promise<RestoreRelocationResult>;
   /** 校验冷区副本完整性（tar 校 sha256；raw 校清单指纹） */
-  verifyRelocation(id: string): Promise<{ ok: boolean; error?: string }>;
+  verifyRelocation(id: string, lang: UiLang): Promise<{ ok: boolean; error?: string }>;
   /** 删除冷区副本 + 记录；副本是唯一一份数据时需要 force 才会执行 */
-  deleteRelocationCopy(id: string, force: boolean): Promise<void>;
+  deleteRelocationCopy(id: string, force: boolean, lang: UiLang): Promise<void>;
   /** 重试删除原目录（腾挪时删源失败后的补救） */
-  retryRelocationRemove(id: string): Promise<{ ok: boolean; error?: string; errorCode?: string }>;
+  retryRelocationRemove(id: string, lang: UiLang): Promise<{ ok: boolean; error?: string; errorCode?: string }>;
   /** 仅移除记录，不动任何文件 */
   forgetRelocation(id: string): Promise<void>;
   /** 订阅腾挪 / 恢复进度（返回取消函数） */

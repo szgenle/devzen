@@ -1048,7 +1048,7 @@ export function App() {
       setRelocationPhase('restore');
       setRelocationProgress({ id: record.id, phase: 'verify', bytesProcessed: 0, bytesTotal: record.sizeBytes });
       try {
-        const result = await window.devzen.restoreRelocation(record.id, targetDir, keepCopy);
+        const result = await window.devzen.restoreRelocation(record.id, targetDir, keepCopy, prefs.lang);
         if (!result.success) {
           alertWithPermHint(t.restoreRelocationFailed.replace('{err}', result.error ?? ''), result.errorCode);
         } else {
@@ -1068,6 +1068,7 @@ export function App() {
       restoreRelocationTarget,
       alertWithPermHint,
       refreshRelocations,
+      prefs.lang,
       t.restoreRelocationFailed,
       t.restoreRelocationSuccess,
       t.restoreRelocationSuccessKept
@@ -1079,7 +1080,7 @@ export function App() {
     async (record: RelocationRecord) => {
       setRelocationBusyId(record.id);
       try {
-        const result = await window.devzen.verifyRelocation(record.id);
+        const result = await window.devzen.verifyRelocation(record.id, prefs.lang);
         alert(result.ok ? t.coldVerifyOk : t.coldVerifyFail.replace('{err}', result.error ?? ''));
       } catch (e) {
         alert(t.coldVerifyFail.replace('{err}', ipcErrorMessage(e)));
@@ -1087,7 +1088,7 @@ export function App() {
         setRelocationBusyId(null);
       }
     },
-    [t.coldVerifyOk, t.coldVerifyFail]
+    [prefs.lang, t.coldVerifyOk, t.coldVerifyFail]
   );
 
   /** 删除冷区副本：主进程会在「副本是唯一一份数据」时拒绝，此时二次确认后强制删除 */
@@ -1100,14 +1101,14 @@ export function App() {
       setRelocationBusyId(record.id);
       try {
         try {
-          await window.devzen.deleteRelocationCopy(record.id, false);
+          await window.devzen.deleteRelocationCopy(record.id, false, prefs.lang);
         } catch (e) {
           const msg = ipcErrorMessage(e);
           const force = window.confirm(
             `${msg}\n\n${t.coldDeleteCopyForceConfirm.replace('{name}', record.name)}${linkNote}`
           );
           if (!force) return;
-          await window.devzen.deleteRelocationCopy(record.id, true);
+          await window.devzen.deleteRelocationCopy(record.id, true, prefs.lang);
         }
         await refreshRelocations();
       } catch (e) {
@@ -1118,6 +1119,7 @@ export function App() {
     },
     [
       refreshRelocations,
+      prefs.lang,
       t.coldDeleteCopyConfirm,
       t.coldDeleteCopyForceConfirm,
       t.coldDeleteCopyFailed,
@@ -1132,7 +1134,7 @@ export function App() {
       if (!ok) return;
       setRelocationBusyId(record.id);
       try {
-        const result = await window.devzen.retryRelocationRemove(record.id);
+        const result = await window.devzen.retryRelocationRemove(record.id, prefs.lang);
         if (result.ok) {
           alert(t.coldRetryRemoveOk);
         } else {
@@ -1151,6 +1153,7 @@ export function App() {
     [
       alertWithPermHint,
       refreshRelocations,
+      prefs.lang,
       t.coldRetryRemoveConfirm,
       t.coldRetryRemoveOk,
       t.coldRetryRemoveFailed

@@ -102,10 +102,10 @@ export function SettingsScreen({
   };
 
   const pickColdDir = async () => {
-    const dir = await window.devzen.pickColdStorageDir();
+    const dir = await window.devzen.pickColdStorageDir(lang);
     if (!dir) return;
     try {
-      const { settings, remapped } = await window.devzen.setColdStorageDir(dir);
+      const { settings, remapped } = await window.devzen.setColdStorageDir(dir, lang);
       setColdDir(settings.coldStorageDir);
       // 目录可达性按刚选中的目录重新判断（pickColdStorageDir 出来的目录一定存在）
       setColdReachable(true);

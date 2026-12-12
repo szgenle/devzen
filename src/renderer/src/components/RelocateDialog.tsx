@@ -66,8 +66,10 @@ export function RelocateDialog({
   const fromPreset = Boolean(presetId) && sourcePath.trim() === initialPath.trim();
   const effectivePresetId = fromPreset ? presetId : null;
   const effectiveIrreplaceable = fromPreset && irreplaceable;
+  // 界面语言：主进程出的预检警告、失败原因按它取中英文
+  const lang = t._lang as Lang;
   // 预设目录「搬走后的影响」：路径改成别的目录后说明不再适用，随之隐藏
-  const impact = fromPreset ? getPresetImpact(presetId, t._lang as Lang) : null;
+  const impact = fromPreset ? getPresetImpact(presetId, lang) : null;
   // 应用安装目录（/Applications、~/Applications 下）按存储形态给说明；预设说明优先
   const appImpact = preflight?.appDir ? getAppImpact(mode, preflight.appBundle, t) : null;
   const shownImpact = impact ?? appImpact;
@@ -89,7 +91,7 @@ export function RelocateDialog({
     setChecking(true);
     const timer = setTimeout(() => {
       window.devzen
-        .relocationPreflight(p, mode)
+        .relocationPreflight(p, mode, lang)
         .then((r) => {
           if (seqRef.current !== seq) return;
           setChecking(false);
@@ -115,7 +117,8 @@ export function RelocateDialog({
     return () => {
       clearTimeout(timer);
     };
-  }, [sourcePath, mode, hasColdDir]);
+    // 语言一变，主进程出的警告 / 报错要换成另一种，重新预检
+  }, [sourcePath, mode, hasColdDir, lang]);
 
   const warnings = preflight?.warnings ?? [];
   const needAck = warnings.length > 0 || effectiveIrreplaceable;
@@ -149,7 +152,7 @@ export function RelocateDialog({
     setRunning(true);
     setErrMsg('');
     try {
-      const res = await window.devzen.relocate(p, mode, effectivePresetId);
+      const res = await window.devzen.relocate(p, mode, effectivePresetId, lang);
       // 任务已结束，立刻收起进度框：onDone 里可能有阻塞式 alert，不能等到 finally
       onSettled();
       if (res.success) {

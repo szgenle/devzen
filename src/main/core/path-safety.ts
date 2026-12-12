@@ -94,6 +94,14 @@ export function checkInsideAllowedRoot(
 }
 
 /**
+ * 布尔版准入判断：通过返回 true，不产生文案，判定规则与 ensureInsideAllowedRoot 完全相同。
+ * 供需要按界面语言自带提示的调用方（冷区腾挪）使用。
+ */
+export function isInsideAllowedRoot(target: string): boolean {
+  return checkInsideAllowedRoot(target) === null;
+}
+
+/**
  * 「存放目的地」准入：target 必须为绝对路径，此外不做范围限制。
  *
  * 适用于备份目录这类由用户自选、只用来存放本应用自己生成的文件的目录（常在外接盘上）。

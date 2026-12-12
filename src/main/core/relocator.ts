@@ -20,14 +20,17 @@ import type {
   RelocationRecord,
   RelocationStorageMode,
   RelocationPreset,
-  RestoreRelocationResult
+  RestoreRelocationResult,
+  UiLang
 } from '@shared/types';
 import * as relocationStore from './relocation-store.js';
 import * as settingsStore from './settings-store.js';
 import { getVolumeInfo, isNativeFileSystem } from './volume-info.js';
 import { PRESET_DEFS, presetOwnsPath, resolvePresetPath } from './relocation-presets.js';
-import { ensureInsideAllowedRoot } from './path-safety.js';
+import { isInsideAllowedRoot } from './path-safety.js';
 import { clearReadonlyRecursive } from './cleaner.js';
+import { relocationMessages } from './relocation-messages.js';
+import type { ManifestSubject, RelocationMessages } from './relocation-messages.js';
 
 /**
  * 冷区腾挪事务引擎。
@@ -53,6 +56,9 @@ import { clearReadonlyRecursive } from './cleaner.js';
  *
  * 所有删除走 original-fs（asar-aware 的 node:fs 对 .asar 路径会假删除），
  * 并复用 cleaner 的"清只读位后重试"策略。
+ *
+ * 预检警告与失败原因要跟着界面语言走，而语言偏好只在渲染层：对外入口收 lang（UiLang），
+ * 换成 relocation-messages 的文案对象后沿调用链显式往下传，主进程内部不存语言状态。
  */
 
 const MANIFEST_NAME = 'devzen-manifest.json';
@@ -172,7 +178,7 @@ async function safeRm(p: string): Promise<void> {
  * 删除文件 / 目录并校验结果。EPERM / EACCES / ENOTEMPTY 时先递归清只读位再重试
  * （macOS 下 DevZen 等打包 app 目录、Windows node_modules 常见）。
  */
-async function removePath(target: string): Promise<RmError | null> {
+async function removePath(target: string, msg: RelocationMessages): Promise<RmError | null> {
   const opts = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 };
   try {
     await fs.rm(target, opts);
@@ -189,7 +195,7 @@ async function removePath(target: string): Promise<RmError | null> {
     }
   }
   if (await pathExists(target)) {
-    return { error: '部分文件未能删除（可能被占用或权限不足）' };
+    return { error: msg.partialRemoveFailed };
   }
   return null;
 }
@@ -242,11 +248,6 @@ function isSameOrInside(child: string, parent: string): boolean {
   if (c === p) return true;
   const rel = path.relative(p, c);
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
-
-function lastLine(s: string): string {
-  const lines = s.trim().split('\n');
-  return lines[lines.length - 1] ?? '';
 }
 
 /** 提示语里的路径：家目录内显示为 ~/... */
@@ -422,16 +423,8 @@ function requiredBytes(mode: RelocationStorageMode, scan: TreeScan): number {
 }
 
 /** raw 模式的特殊文件拦截：ditto 读 FIFO 会永久阻塞，socket / 设备文件也无法复制；tar 模式则能归档 FIFO、跳过 socket */
-function rawSpecialError(scan: TreeScan): string | null {
-  return scan.specialCount > 0
-    ? `源目录含 ${scan.specialCount} 个命名管道 / socket 等特殊文件，直接移动无法处理；请改用 tar 打包`
-    : null;
-}
-
-/** 子进程非 0 退出 / 被信号终止的原因描述 */
-function exitReason(code: number | null, signal: NodeJS.Signals | null, errText: string): string {
-  const tail = errText ? `：${lastLine(errText)}` : '';
-  return code === null ? `被信号 ${signal ?? '?'} 终止${tail}` : `退出码 ${code}${tail}`;
+function rawSpecialError(scan: TreeScan, msg: RelocationMessages): string | null {
+  return scan.specialCount > 0 ? msg.specialFiles(scan.specialCount) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -445,7 +438,8 @@ function exitReason(code: number | null, signal: NodeJS.Signals | null, errText:
 function bsdtarCreate(
   extraArgs: string[],
   outFile: string,
-  onBytes: (n: number) => void
+  onBytes: (n: number) => void,
+  msg: RelocationMessages
 ): Promise<{ sha256: string; bytes: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -467,7 +461,7 @@ function bsdtarCreate(
       if (settled || !childDone || !outDone) return;
       settled = true;
       if (childCode !== 0) {
-        reject(new Error(`tar ${exitReason(childCode, childSignal, errText)}`));
+        reject(new Error(msg.commandFailed('tar', childCode, childSignal, errText)));
       } else {
         resolve({ sha256: hash.digest('hex'), bytes });
       }
@@ -507,7 +501,12 @@ function bsdtarCreate(
 }
 
 /** bsdtar 解包；`-v` 会把每个条目以 `x ./name` 形式打到 stderr，用来计数进度 */
-function bsdtarExtract(archive: string, dest: string, onEntry: (name: string) => void): Promise<void> {
+function bsdtarExtract(
+  archive: string,
+  dest: string,
+  onEntry: (name: string) => void,
+  msg: RelocationMessages
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(BSDTAR, ['-xpvf', archive, '-C', dest], { stdio: ['ignore', 'ignore', 'pipe'] });
     let errText = '';
@@ -540,13 +539,13 @@ function bsdtarExtract(archive: string, dest: string, onEntry: (name: string) =>
       if (settled) return;
       settled = true;
       if (code === 0) resolve();
-      else reject(new Error(`tar ${exitReason(code, signal, errText)}`));
+      else reject(new Error(msg.commandFailed('tar', code, signal, errText)));
     });
   });
 }
 
 /** 整目录复制：macOS 用 ditto（保留 xattr / 权限 / symlink，`-V` 每个文件一行可作进度）；其他平台 fs.cp */
-function rawCopy(src: string, dst: string, onEntry: () => void): Promise<void> {
+function rawCopy(src: string, dst: string, onEntry: () => void, msg: RelocationMessages): Promise<void> {
   if (!IS_MAC) {
     return fs.cp(src, dst, { recursive: true, dereference: false, verbatimSymlinks: true, preserveTimestamps: true });
   }
@@ -568,7 +567,7 @@ function rawCopy(src: string, dst: string, onEntry: () => void): Promise<void> {
     child.on('error', reject);
     child.on('close', (code, signal) => {
       if (code === 0) resolve();
-      else reject(new Error(`ditto ${exitReason(code, signal, errText)}`));
+      else reject(new Error(msg.commandFailed('ditto', code, signal, errText)));
     });
   });
 }
@@ -608,9 +607,13 @@ async function appBundleName(source: string): Promise<string | null> {
 }
 
 /** link 形态只对应用目录开放；不满足时返回拒绝原因 */
-function modeAdmissionError(source: string, mode: RelocationStorageMode): string | null {
+function modeAdmissionError(
+  source: string,
+  mode: RelocationStorageMode,
+  msg: RelocationMessages
+): string | null {
   if (mode !== 'link') return null;
-  return insideAppInstallRoot(source) ? null : '「外置运行」只适用于 /Applications（或 ~/Applications）下的应用目录';
+  return insideAppInstallRoot(source) ? null : msg.linkAppsOnly;
 }
 
 /** 正在从 source 目录内运行的进程（按可执行文件路径匹配），返回去重后的 .app 名；查不到视为无 */
@@ -707,29 +710,28 @@ function protectedPaths(): { entire: string[]; noAncestor: string[] } {
   return { entire, noAncestor };
 }
 
-async function validateSource(source: string, storageRoot: string): Promise<string | null> {
-  if (!path.isAbsolute(source)) return '请输入绝对路径';
-  // 应用安装目录（/Applications、~/Applications 的子目录）不在 home / 已扫描根内也放行
+async function validateSource(
+  source: string,
+  storageRoot: string,
+  msg: RelocationMessages
+): Promise<string | null> {
+  if (!path.isAbsolute(source)) return msg.needAbsolutePath;
+  // 应用安装目录（/Applications、~/Applications 的子目录）不在 home / 已扫描根内也放行。
+  // 准入只取布尔结果、文案由本模块按语言出；取不到允许的根目录时同样按越界处理
   const appDir = insideAppInstallRoot(source);
-  if (!appDir) {
-    try {
-      ensureInsideAllowedRoot(source, '源目录');
-    } catch (e) {
-      return (e as Error).message;
-    }
-  }
+  if (!appDir && !isInsideAllowedRoot(source)) return msg.sourceOutsideAllowedRoots;
 
   let st;
   try {
     st = await fs.lstat(source);
   } catch {
-    return '源目录不存在或无法访问';
+    return msg.sourceMissing;
   }
-  if (st.isSymbolicLink()) return '源目录是符号链接，请选择真实目录';
-  if (!st.isDirectory()) return '源路径不是目录';
+  if (st.isSymbolicLink()) return msg.sourceIsSymlink;
+  if (!st.isDirectory()) return msg.sourceNotDir;
   // 应用目录须归当前用户所有，否则删源会失败（系统应用、他人安装的应用）
   if (appDir && typeof process.getuid === 'function' && st.uid !== process.getuid()) {
-    return '该应用目录属于系统或其他用户，没有删除所需的权限，无法腾挪';
+    return msg.appNotOwned;
   }
 
   // 同时按字面路径与 realpath 检查，防止用 symlink 绕过黑名单
@@ -751,17 +753,17 @@ async function validateSource(source: string, storageRoot: string): Promise<stri
     // 先判"整目录"规则（提示更贴切），再判凭据 / 系统目录
     for (const p of noAncestor) {
       if (c === foldPath(p) || isSameOrInside(p, c)) {
-        return `不能腾挪整个 ${displayPath(p)}，可以选择它下面的子目录`;
+        return msg.cannotMoveWhole(displayPath(p));
       }
     }
     for (const p of entire) {
       if (isSameOrInside(c, p) || isSameOrInside(p, c)) {
-        return `出于安全考虑，不能腾挪系统或凭据目录 ${displayPath(p)}`;
+        return msg.protectedDir(displayPath(p));
       }
     }
     for (const r of rootCandidates) {
       if (c === r || isSameOrInside(c, r) || isSameOrInside(r, c)) {
-        return '源目录与冷区目录重叠';
+        return msg.overlapsColdStorage;
       }
     }
   }
@@ -810,10 +812,10 @@ async function readSidecar(sidecarPath: string): Promise<SidecarFile | null> {
 }
 
 /** 删除冷区副本（tar 文件或 raw / link 目录）+ sidecar */
-async function removeCopyFiles(record: RelocationRecord): Promise<RmError | null> {
+async function removeCopyFiles(record: RelocationRecord, msg: RelocationMessages): Promise<RmError | null> {
   const copyPath = copyPathOf(record);
   if (await pathExists(copyPath)) {
-    const rm = await removePath(copyPath);
+    const rm = await removePath(copyPath, msg);
     if (rm) return rm;
   }
   const sidecar = sidecarPathOf(record);
@@ -823,17 +825,19 @@ async function removeCopyFiles(record: RelocationRecord): Promise<RmError | null
   return null;
 }
 
-async function assertColdStorageReady(): Promise<{ storageRoot: string; error?: string }> {
+async function assertColdStorageReady(
+  msg: RelocationMessages
+): Promise<{ storageRoot: string; error?: string }> {
   const settings = await settingsStore.getSettings();
   const storageRoot = settings.coldStorageDir;
-  if (!storageRoot) return { storageRoot: '', error: '尚未设置冷区目录，请先在设置中选择外接盘上的目录' };
+  if (!storageRoot) return { storageRoot: '', error: msg.coldDirNotSet };
   if (!(await isDir(storageRoot))) {
-    return { storageRoot, error: `冷区目录不可访问：${storageRoot}（请确认外接盘已连接）` };
+    return { storageRoot, error: msg.coldDirUnreachable(storageRoot) };
   }
   try {
     await fs.access(storageRoot, fsConstants.W_OK);
   } catch {
-    return { storageRoot, error: '冷区目录不可写入' };
+    return { storageRoot, error: msg.coldDirNotWritable };
   }
   return { storageRoot };
 }
@@ -844,8 +848,10 @@ async function assertColdStorageReady(): Promise<{ storageRoot: string; error?: 
 
 export async function preflight(
   sourcePath: string,
-  mode: RelocationStorageMode
+  mode: RelocationStorageMode,
+  lang: UiLang
 ): Promise<RelocationPreflightResult> {
+  const msg = relocationMessages(lang);
   const result: RelocationPreflightResult = {
     ok: false,
     sizeBytes: 0,
@@ -857,12 +863,12 @@ export async function preflight(
     appDir: false,
     appBundle: null
   };
-  const { storageRoot, error } = await assertColdStorageReady();
+  const { storageRoot, error } = await assertColdStorageReady(msg);
   if (error) {
     result.error = error;
     return result;
   }
-  const srcError = await validateSource(sourcePath, storageRoot);
+  const srcError = await validateSource(sourcePath, storageRoot, msg);
   if (srcError) {
     result.error = srcError;
     return result;
@@ -871,34 +877,34 @@ export async function preflight(
   // appDir 先于形态准入填好：渲染层据此决定 link 被拒时是退回 tar 还是直接报错
   result.appDir = insideAppInstallRoot(source);
   result.appBundle = await appBundleName(source);
-  const modeError = modeAdmissionError(source, mode);
+  const modeError = modeAdmissionError(source, mode, msg);
   if (modeError) {
     result.error = modeError;
     return result;
   }
   if (result.appDir) {
     const running = await runningAppsInside(source);
-    if (running.length > 0) result.warnings.push(`${running.join('、')} 正在运行，腾挪前请先退出`);
+    if (running.length > 0) result.warnings.push(msg.appsRunningPreflight(running));
   }
 
   result.volume = await getVolumeInfo(storageRoot);
   const fsType = result.volume?.fsType ?? null;
   if (result.volume?.internal === true) {
-    result.warnings.push('冷区位于内置磁盘；若它与主盘是同一块物理磁盘，腾挪不会释放空间');
+    result.warnings.push(msg.internalDiskWarning);
   }
   if (mode !== 'tar' && !isNativeFileSystem(fsType)) {
-    const fsLabel = result.volume?.fsName ?? fsType ?? '非原生';
+    const fsLabel = result.volume?.fsName ?? fsType ?? msg.nonNativeFsLabel;
     if (mode === 'link') {
-      result.error = `目标盘为 ${fsLabel} 格式，无法保留符号链接与扩展属性，不能外置运行；请改用 tar 打包或换一块盘`;
+      result.error = msg.linkNeedsNativeFs(fsLabel);
       return result;
     }
-    result.warnings.push(`目标盘为 ${fsLabel} 格式，直接移动会丢失符号链接、扩展属性与权限位；建议改用 tar 打包`);
+    result.warnings.push(msg.rawOnNonNativeFs(fsLabel));
   }
   if (mode === 'link' && /case-sensitive/i.test(result.volume?.fsName ?? '')) {
-    result.warnings.push('目标盘的文件名区分大小写；个别应用默认不区分大小写，外置后请先启动一次确认正常，异常就恢复回来');
+    result.warnings.push(msg.caseSensitiveFsWarning);
   }
   if (fsType && /msdos|fat/.test(fsType)) {
-    result.warnings.push('FAT32 不支持大于 4GB 的单个文件，大目录请使用直接移动或换盘');
+    result.warnings.push(msg.fat32Warning);
   }
 
   const scan = await scanTree(source);
@@ -906,16 +912,16 @@ export async function preflight(
   result.entryCount = scan.entryCount;
   result.hasSymlinks = scan.hasSymlinks;
   if (scan.entryCount === 0) {
-    result.error = '源目录是空目录，无需腾挪';
+    result.error = msg.emptySource;
     return result;
   }
   if (scan.unreadable > 0) {
-    result.warnings.push(`有 ${scan.unreadable} 个条目无法读取（权限不足），执行时会被中止`);
+    result.warnings.push(msg.unreadablePreflight(scan.unreadable));
   }
   if (result.volume?.freeBytes != null && result.volume.freeBytes < requiredBytes(mode, scan)) {
     result.insufficientSpace = true;
   }
-  const specialError = mode !== 'tar' ? rawSpecialError(scan) : null;
+  const specialError = mode !== 'tar' ? rawSpecialError(scan, msg) : null;
   if (specialError) {
     result.error = specialError;
     return result;
@@ -932,12 +938,14 @@ export async function relocate(
   sourcePath: string,
   mode: RelocationStorageMode,
   presetId: string | null,
-  emit: Emit
+  emit: Emit,
+  lang: UiLang
 ): Promise<RelocateResult> {
-  if (busy) return { success: false, error: '已有腾挪 / 恢复操作正在进行，请稍候' };
+  const msg = relocationMessages(lang);
+  if (busy) return { success: false, error: msg.busy };
   busy = true;
   try {
-    return await relocateInner(sourcePath, mode, presetId, emit);
+    return await relocateInner(sourcePath, mode, presetId, emit, msg);
   } finally {
     busy = false;
   }
@@ -947,19 +955,20 @@ async function relocateInner(
   sourcePath: string,
   mode: RelocationStorageMode,
   presetId: string | null,
-  emit: Emit
+  emit: Emit,
+  msg: RelocationMessages
 ): Promise<RelocateResult> {
   const fail = (error: string): RelocateResult => ({ success: false, error });
-  const { storageRoot, error } = await assertColdStorageReady();
+  const { storageRoot, error } = await assertColdStorageReady(msg);
   if (error) return fail(error);
-  const srcError = await validateSource(sourcePath, storageRoot);
+  const srcError = await validateSource(sourcePath, storageRoot, msg);
   if (srcError) return fail(srcError);
   const source = path.normalize(sourcePath);
-  const modeError = modeAdmissionError(source, mode);
+  const modeError = modeAdmissionError(source, mode, msg);
   if (modeError) return fail(modeError);
   if (insideAppInstallRoot(source)) {
     const running = await runningAppsInside(source);
-    if (running.length > 0) return fail(`${running.join('、')} 正在运行，请先退出后再腾挪（源目录未改动）`);
+    if (running.length > 0) return fail(msg.appsRunningRelocate(running));
   }
 
   const id = crypto.randomUUID();
@@ -973,16 +982,16 @@ async function relocateInner(
   emit({ id, phase: 'scan', bytesProcessed: 0, bytesTotal: 0 });
   const scan = await scanTree(source, (s, current) => progress('scan', s.sizeBytes, 0, current));
   if (scan.unreadable > 0) {
-    return fail(`有 ${scan.unreadable} 个条目无法读取（权限不足），已中止；源目录未改动`);
+    return fail(msg.unreadableRelocate(scan.unreadable));
   }
-  if (scan.entryCount === 0) return fail('源目录是空目录，无需腾挪');
+  if (scan.entryCount === 0) return fail(msg.emptySource);
   if (mode !== 'tar') {
-    const specialError = rawSpecialError(scan);
+    const specialError = rawSpecialError(scan, msg);
     if (specialError) return fail(specialError);
   }
   const need = requiredBytes(mode, scan);
   if (volume?.freeBytes != null && volume.freeBytes < need) {
-    return fail(`冷区剩余空间不足：需要约 ${need} 字节，仅剩 ${volume.freeBytes} 字节`);
+    return fail(msg.insufficientSpace(need, volume.freeBytes));
   }
 
   const base = await uniqueCopyBase(storageRoot, name, now, id);
@@ -1022,7 +1031,8 @@ async function relocateInner(
         const res = await bsdtarCreate(
           ['-C', stagingDir, MANIFEST_NAME, '-C', path.dirname(source), rootEntry],
           tmpPath,
-          onBytes
+          onBytes,
+          msg
         );
         sha256 = res.sha256;
       } else {
@@ -1041,14 +1051,14 @@ async function relocateInner(
         progress('verify', bytes, total)
       );
       if (sha256 && verifySha !== sha256) {
-        throw new Error('回读 sha256 与写入时不一致，冷区磁盘可能不可靠');
+        throw new Error(msg.shaReadbackMismatch);
       }
       manifestDigest = digestOf(scan.lines);
     } catch (e) {
       await safeRm(tmpPath);
       await safeRm(copyPath);
       await safeRm(stagingDir);
-      return fail(`写入冷区失败：${(e as Error).message}（源目录未改动）`);
+      return fail(msg.writeColdFailed((e as Error).message));
     } finally {
       await safeRm(stagingDir);
     }
@@ -1060,7 +1070,7 @@ async function relocateInner(
       await rawCopy(source, tmpDir, () => {
         lines++;
         progress('transfer', (Math.min(lines, estimateLines) / estimateLines) * scan.sizeBytes, scan.sizeBytes);
-      });
+      }, msg);
       emit({ id, phase: 'transfer', bytesProcessed: scan.sizeBytes, bytesTotal: scan.sizeBytes });
 
       // 2) 扫描副本生成清单，与源清单指纹比对
@@ -1068,16 +1078,14 @@ async function relocateInner(
       const copied = await scanTree(tmpDir, (s, current) => progress('verify', s.sizeBytes, scan.sizeBytes, current));
       const cmp = comparableLines(scan.lines, copied.lines, nativeFs);
       if (digestOf(cmp.expected) !== digestOf(cmp.actual)) {
-        throw new Error(
-          `副本清单与源目录不一致（源 ${cmp.expected.length} 项 / 副本 ${cmp.actual.length} 项）`
-        );
+        throw new Error(msg.copyManifestMismatch(cmp.expected.length, cmp.actual.length));
       }
       // 3) 临时目录 → 正式目录（同卷 rename，原子）
       await fs.rename(tmpDir, copyPath);
       manifestDigest = digestOf(scan.lines);
     } catch (e) {
       await safeRm(tmpDir);
-      return fail(`复制到冷区失败：${(e as Error).message}（源目录未改动）`);
+      return fail(msg.copyColdFailed((e as Error).message));
     }
   }
 
@@ -1103,7 +1111,7 @@ async function relocateInner(
   // 3) 副本已就位并通过回读校验 → 删除源目录。fs.rm 没有进度回调，单独给一个 remove 阶段
   //    （不确定进度），避免大目录删得久时界面一直停在「校验 100%」
   emit({ id, phase: 'remove', bytesProcessed: scan.sizeBytes, bytesTotal: 0 });
-  const rm = await removePath(source);
+  const rm = await removePath(source, msg);
   // link 形态：源删净后在原位建软链接（源没删净时位置还被占着，不能建）
   const linkErr = !rm && mode === 'link' ? await createLink(source, copyPath) : null;
   const stored = await relocationStore.upsert(record);
@@ -1113,7 +1121,7 @@ async function relocateInner(
     return {
       success: true,
       record: { ...record, status: 'available', originalExists: true, copyPath, linkIntact: false },
-      warning: `副本已写入冷区并通过校验，但原目录未能完全删除：${rm.error}`,
+      warning: msg.removeSourceIncomplete(rm.error),
       errorCode: rm.code,
       warningKind: 'remove-failed'
     };
@@ -1141,12 +1149,14 @@ export async function restore(
   id: string,
   targetDir: string,
   keepCopy: boolean,
-  emit: Emit
+  emit: Emit,
+  lang: UiLang
 ): Promise<RestoreRelocationResult> {
-  if (busy) return { success: false, keptCopy: true, error: '已有腾挪 / 恢复操作正在进行，请稍候' };
+  const msg = relocationMessages(lang);
+  if (busy) return { success: false, keptCopy: true, error: msg.busy };
   busy = true;
   try {
-    return await restoreInner(id, targetDir, keepCopy, emit);
+    return await restoreInner(id, targetDir, keepCopy, emit, msg);
   } finally {
     busy = false;
   }
@@ -1156,26 +1166,24 @@ async function restoreInner(
   id: string,
   targetDir: string,
   keepCopy: boolean,
-  emit: Emit
+  emit: Emit,
+  msg: RelocationMessages
 ): Promise<RestoreRelocationResult> {
   const fail = (error: string): RestoreRelocationResult => ({ success: false, keptCopy: true, error });
   const record = await relocationStore.findOne(id);
-  if (!record) return fail('未找到该条腾挪记录');
+  if (!record) return fail(msg.recordNotFound);
   const copyPath = copyPathOf(record);
-  if (!(await pathExists(copyPath))) return fail('冷区副本已不存在，无法恢复（请确认外接盘已连接）');
-  if (!path.isAbsolute(targetDir)) return fail('目标路径必须为绝对路径');
-  // 应用安装目录（/Applications、~/Applications 的子目录）不在 home / 已扫描根内也放行
-  if (!insideAppInstallRoot(targetDir)) {
-    try {
-      ensureInsideAllowedRoot(targetDir, '恢复目标目录');
-    } catch (e) {
-      return fail((e as Error).message);
-    }
+  if (!(await pathExists(copyPath))) return fail(msg.copyMissingCannotRestore);
+  if (!path.isAbsolute(targetDir)) return fail(msg.targetNeedAbsolutePath);
+  // 应用安装目录（/Applications、~/Applications 的子目录）不在 home / 已扫描根内也放行；
+  // 准入只取布尔结果，文案由本模块按语言出
+  if (!insideAppInstallRoot(targetDir) && !isInsideAllowedRoot(targetDir)) {
+    return fail(msg.restoreTargetOutsideAllowedRoots);
   }
   const target = path.normalize(targetDir);
-  if (isSameOrInside(target, record.storageRoot)) return fail('恢复目标不能位于冷区目录内');
+  if (isSameOrInside(target, record.storageRoot)) return fail(msg.targetInsideColdStorage);
   if (isSameOrInside(copyPath, target) || isSameOrInside(target, copyPath)) {
-    return fail('恢复目标与冷区副本路径重叠');
+    return fail(msg.targetOverlapsCopy);
   }
 
   // 目标目录：不存在 → 创建；存在 → 必须为空。
@@ -1185,15 +1193,17 @@ async function restoreInner(
   if (!replacingLink) {
     try {
       const st = await fs.stat(target);
-      if (!st.isDirectory()) return fail('目标位置已存在但不是目录');
-      if ((await fs.readdir(target)).length > 0) return fail('目标目录非空，请选择空目录或不存在的路径');
+      if (!st.isDirectory()) return fail(msg.targetNotDir);
+      if ((await fs.readdir(target)).length > 0) return fail(msg.targetNotEmpty);
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return fail(`目标目录检查失败：${(e as Error).message}`);
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+        return fail(msg.targetCheckFailed((e as Error).message));
+      }
       try {
         await fs.mkdir(target, { recursive: true });
         created = true;
       } catch (e2) {
-        return fail(`创建目标目录失败：${(e2 as Error).message}`);
+        return fail(msg.targetCreateFailed((e2 as Error).message));
       }
     }
   }
@@ -1211,14 +1221,14 @@ async function restoreInner(
       const sidecar = await readSidecar(sidecarPathOf(record));
       const nativeFs = await isNativeAt(copyPath);
       const manifest = sidecar?.manifest ?? null;
-      const check = (lines: string[], what: string): void => {
+      const check = (lines: string[], subject: ManifestSubject): void => {
         if (manifest) {
           const cmp = comparableLines(manifest.entries, lines, nativeFs);
           if (digestOf(cmp.expected) !== digestOf(cmp.actual)) {
-            throw new Error(`${what}清单校验失败（期望 ${cmp.expected.length} 项 / 实际 ${cmp.actual.length} 项）`);
+            throw new Error(msg.manifestCheckFailed(subject, cmp.expected.length, cmp.actual.length));
           }
         } else if (record.manifestDigest && nativeFs && digestOf(lines) !== record.manifestDigest) {
-          throw new Error(`${what}清单校验失败，副本可能已损坏`);
+          throw new Error(msg.manifestDamaged(subject));
         }
       };
 
@@ -1227,7 +1237,7 @@ async function restoreInner(
       const copyScan = await scanTree(copyPath, (s, current) =>
         progress('verify', s.sizeBytes, record.sizeBytes, current)
       );
-      check(copyScan.lines, '冷区副本');
+      check(copyScan.lines, 'coldCopy');
 
       // 2) 复制到目标同级的 staging（同卷 rename），并校验
       const staging = path.join(path.dirname(target), `.devzen-restore-${id}`);
@@ -1238,11 +1248,11 @@ async function restoreInner(
         await rawCopy(copyPath, staging, () => {
           lines++;
           progress('restore', (Math.min(lines, estimateLines) / estimateLines) * record.sizeBytes, record.sizeBytes);
-        });
+        }, msg);
         const stagingScan = await scanTree(staging, (s, current) =>
           progress('restore', s.sizeBytes, record.sizeBytes, current)
         );
-        check(stagingScan.lines, '恢复结果');
+        check(stagingScan.lines, 'restored');
 
         // 3) 摘掉软链接 → staging 原子换入；换入失败则把软链接补回去
         await fs.unlink(target);
@@ -1260,7 +1270,7 @@ async function restoreInner(
       if (record.sha256) {
         emit({ id, phase: 'verify', bytesProcessed: 0, bytesTotal: record.sizeBytes });
         const sha = await fileSha256(copyPath, (bytes, total) => progress('verify', bytes, total));
-        if (sha !== record.sha256) throw new Error('sha256 校验失败，副本可能已损坏');
+        if (sha !== record.sha256) throw new Error(msg.shaMismatch);
       }
 
       // 2) 解包到目标同级的 staging（同卷 rename），再把内容逐项移入目标
@@ -1276,7 +1286,7 @@ async function restoreInner(
           progress('restore', (extracted / total) * record.sizeBytes, record.sizeBytes, entryName);
         };
         if (IS_MAC) {
-          await bsdtarExtract(copyPath, staging, onEntry);
+          await bsdtarExtract(copyPath, staging, onEntry, msg);
         } else {
           await tar.extract(
             {
@@ -1291,15 +1301,15 @@ async function restoreInner(
         const manifestPath = path.join(staging, MANIFEST_NAME);
         if (await pathExists(manifestPath)) {
           const m = JSON.parse(await fs.readFile(manifestPath, 'utf8')) as CopyManifest;
-          if (!m || m.version !== 1) throw new Error('不支持的 manifest 版本');
+          if (!m || m.version !== 1) throw new Error(msg.unsupportedManifest);
           const expected = m.entryCount + 2 - (m.skippedSpecials ?? 0);
           if (extracted !== expected) {
-            throw new Error(`解包条目数不符（期望 ${expected}，实际 ${extracted}）`);
+            throw new Error(msg.extractCountMismatch(expected, extracted));
           }
         }
         const stagingEntries = await fs.readdir(staging, { withFileTypes: true });
         const rootEntry = stagingEntries.find((e) => e.isDirectory());
-        if (!rootEntry) throw new Error('副本内缺少内容目录');
+        if (!rootEntry) throw new Error(msg.noContentDir);
         const stagingRoot = path.join(staging, rootEntry.name);
         for (const child of await fs.readdir(stagingRoot)) {
           await fs.rename(path.join(stagingRoot, child), path.join(target, child));
@@ -1324,10 +1334,10 @@ async function restoreInner(
       if (manifest) {
         const cmp = comparableLines(manifest.entries, copyScan.lines, nativeFs);
         if (digestOf(cmp.expected) !== digestOf(cmp.actual)) {
-          throw new Error('冷区副本清单校验失败，副本可能已损坏');
+          throw new Error(msg.manifestDamaged('coldCopy'));
         }
       } else if (record.manifestDigest && nativeFs && digestOf(copyScan.lines) !== record.manifestDigest) {
-        throw new Error('冷区副本清单校验失败，副本可能已损坏');
+        throw new Error(msg.manifestDamaged('coldCopy'));
       }
 
       // 2) 复制到目标
@@ -1336,7 +1346,7 @@ async function restoreInner(
       await rawCopy(copyPath, target, () => {
         lines++;
         progress('restore', (Math.min(lines, estimateLines) / estimateLines) * record.sizeBytes, record.sizeBytes);
-      });
+      }, msg);
 
       // 3) 校验恢复结果
       const restoredScan = await scanTree(target, (s, current) =>
@@ -1345,17 +1355,15 @@ async function restoreInner(
       if (manifest) {
         const cmp = comparableLines(manifest.entries, restoredScan.lines, nativeFs);
         if (digestOf(cmp.expected) !== digestOf(cmp.actual)) {
-          throw new Error(
-            `恢复结果清单不一致（期望 ${cmp.expected.length} 项 / 实际 ${cmp.actual.length} 项）`
-          );
+          throw new Error(msg.restoredManifestMismatch(cmp.expected.length, cmp.actual.length));
         }
       } else if (record.manifestDigest && nativeFs && digestOf(restoredScan.lines) !== record.manifestDigest) {
-        throw new Error('恢复结果与清单指纹不一致');
+        throw new Error(msg.restoredDigestMismatch);
       }
     }
   } catch (e) {
     await rollback();
-    return fail(`恢复失败：${(e as Error).message}`);
+    return fail(msg.restoreFailed((e as Error).message));
   }
   emit({ id, phase: 'restore', bytesProcessed: record.sizeBytes, bytesTotal: record.sizeBytes });
 
@@ -1375,7 +1383,7 @@ async function restoreInner(
   }
   // raw 副本是整棵目录树，删除可能耗时；与删源一样给一个 remove 阶段
   emit({ id, phase: 'remove', bytesProcessed: record.sizeBytes, bytesTotal: 0 });
-  const rm = await removeCopyFiles(record);
+  const rm = await removeCopyFiles(record, msg);
   if (rm) {
     const stored = await relocationStore.upsert({ ...record, restoredAt: now });
     await relocationStore.mirrorTo(record.storageRoot, stored);
@@ -1383,7 +1391,7 @@ async function restoreInner(
       success: true,
       path: target,
       keptCopy: true,
-      warning: `已恢复到原位，但删除冷区副本失败：${rm.error}`,
+      warning: msg.restoredButCopyNotRemoved(rm.error),
       errorCode: rm.code
     };
   }
@@ -1397,16 +1405,17 @@ async function restoreInner(
 // ---------------------------------------------------------------------------
 
 /** 校验冷区副本完整性：tar 校 sha256；raw / link 校清单指纹 */
-export async function verifyRecord(id: string): Promise<{ ok: boolean; error?: string }> {
+export async function verifyRecord(id: string, lang: UiLang): Promise<{ ok: boolean; error?: string }> {
+  const msg = relocationMessages(lang);
   const record = await relocationStore.findOne(id);
-  if (!record) return { ok: false, error: '未找到该条腾挪记录' };
+  if (!record) return { ok: false, error: msg.recordNotFound };
   const copyPath = copyPathOf(record);
-  if (!(await pathExists(copyPath))) return { ok: false, error: '冷区副本已不存在' };
+  if (!(await pathExists(copyPath))) return { ok: false, error: msg.copyMissing };
   try {
     if (record.storageMode === 'tar') {
       if (!record.sha256) return { ok: true };
       const sha = await fileSha256(copyPath);
-      return sha === record.sha256 ? { ok: true } : { ok: false, error: 'sha256 校验失败，副本可能已损坏' };
+      return sha === record.sha256 ? { ok: true } : { ok: false, error: msg.shaMismatch };
     }
     const sidecar = await readSidecar(sidecarPathOf(record));
     const nativeFs = await isNativeAt(copyPath);
@@ -1414,13 +1423,13 @@ export async function verifyRecord(id: string): Promise<{ ok: boolean; error?: s
     if (sidecar?.manifest) {
       const cmp = comparableLines(sidecar.manifest.entries, actual.lines, nativeFs);
       if (digestOf(cmp.expected) === digestOf(cmp.actual)) return { ok: true };
-      return { ok: false, error: `清单不一致（期望 ${cmp.expected.length} 项 / 实际 ${cmp.actual.length} 项）` };
+      return { ok: false, error: msg.verifyManifestMismatch(cmp.expected.length, cmp.actual.length) };
     }
     if (record.manifestDigest && digestOf(actual.lines) === record.manifestDigest) return { ok: true };
     if (!nativeFs) {
-      return { ok: false, error: '副本旁缺少清单文件，无法在非原生文件系统上校验' };
+      return { ok: false, error: msg.noSidecarManifest };
     }
-    return { ok: false, error: '副本清单与记录指纹不一致' };
+    return { ok: false, error: msg.manifestDigestMismatchRecord };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -1505,9 +1514,10 @@ export async function getColdStorageInfo(): Promise<ColdStorageInfo> {
 
 /** 修改冷区目录；同一块卷（UUID 相同）下副本仍在的旧记录一并改指向新目录 */
 export async function changeColdStorageDir(
-  newDir: string
+  newDir: string,
+  lang: UiLang
 ): Promise<{ settings: AppSettings; remapped: number }> {
-  if (!path.isAbsolute(newDir)) throw new Error('冷区目录必须为绝对路径');
+  if (!path.isAbsolute(newDir)) throw new Error(relocationMessages(lang).coldDirNeedAbsolutePath);
   const settings = await settingsStore.setColdStorageDir(newDir);
   const list = await relocationStore.listAll();
   const volume = await getVolumeInfo(newDir);
@@ -1532,47 +1542,52 @@ export async function changeColdStorageDir(
 }
 
 /** 删除冷区副本 + 记录；副本是唯一一份数据时必须 force */
-export async function deleteCopy(id: string, force: boolean): Promise<void> {
+export async function deleteCopy(id: string, force: boolean, lang: UiLang): Promise<void> {
+  const msg = relocationMessages(lang);
   const record = await relocationStore.findOne(id);
   if (!record) return;
   // link 记录原位只剩软链接，副本即唯一数据（realDirExists 不把软链接算作原目录还在）
   if (!force && record.restoredAt == null && !(await realDirExists(record.originalPath))) {
-    throw new Error('原目录已不存在，这是当前唯一的一份数据；如确认不再需要，请选择强制删除');
+    throw new Error(msg.onlyCopyForceRequired);
   }
   // link 记录：先摘掉原位软链接；副本删除失败则把软链接补回去
   const copyPath = copyPathOf(record);
   const hadLink = record.storageMode === 'link' && (await linkPointsTo(record.originalPath, copyPath));
   if (hadLink) await fs.unlink(record.originalPath).catch(() => undefined);
-  const rm = await removeCopyFiles(record);
+  const rm = await removeCopyFiles(record, msg);
   if (rm) {
     if (hadLink) await createLink(record.originalPath, copyPath);
-    throw new Error(`删除冷区副本失败：${rm.error}`);
+    throw new Error(msg.deleteCopyFailed(rm.error));
   }
   const stored = await relocationStore.remove(id);
   await relocationStore.mirrorTo(record.storageRoot, stored);
 }
 
 /** 重试删除原目录：腾挪时删源失败后的补救；副本不在时拒绝。link 记录删源后补建原位软链接 */
-export async function retryRemoveSource(id: string): Promise<{ ok: boolean; error?: string; errorCode?: string }> {
+export async function retryRemoveSource(
+  id: string,
+  lang: UiLang
+): Promise<{ ok: boolean; error?: string; errorCode?: string }> {
+  const msg = relocationMessages(lang);
   const record = await relocationStore.findOne(id);
-  if (!record) return { ok: false, error: '未找到该条腾挪记录' };
-  if (!(await pathExists(copyPathOf(record)))) return { ok: false, error: '冷区副本已不存在，拒绝删除原目录' };
+  if (!record) return { ok: false, error: msg.recordNotFound };
+  if (!(await pathExists(copyPathOf(record)))) return { ok: false, error: msg.copyMissingRefuseRemove };
   if (!(await realDirExists(record.originalPath))) {
     // link 记录：源已删净但原位没有指向副本的软链接（建链失败 / 被误删）→ 补建
     if (record.storageMode === 'link' && record.restoredAt == null) {
       const linkErr = await ensureLink(record);
-      if (linkErr) return { ok: false, error: `原位软链接创建失败：${linkErr.error}`, errorCode: linkErr.code };
+      if (linkErr) return { ok: false, error: msg.linkCreateFailed(linkErr.error), errorCode: linkErr.code };
     }
     return { ok: true };
   }
-  const srcError = await validateSource(record.originalPath, record.storageRoot);
+  const srcError = await validateSource(record.originalPath, record.storageRoot, msg);
   if (srcError) return { ok: false, error: srcError };
-  const rm = await removePath(record.originalPath);
+  const rm = await removePath(record.originalPath, msg);
   if (rm) return { ok: false, error: rm.error, errorCode: rm.code };
   if (record.storageMode === 'link') {
     const linkErr = await ensureLink(record);
     if (linkErr) {
-      return { ok: false, error: `原目录已删除，但原位软链接创建失败：${linkErr.error}`, errorCode: linkErr.code };
+      return { ok: false, error: msg.sourceRemovedLinkFailed(linkErr.error), errorCode: linkErr.code };
     }
   }
   return { ok: true };

@@ -20,6 +20,7 @@ import {
   upsert as upsertHistory
 } from '../core/history-store.js';
 import { ensureInsideAllowedRoot } from '../core/path-safety.js';
+import { relocationMessages, toUiLang } from '../core/relocation-messages.js';
 import {
   bundleArchive,
   bundleAndRemove,
@@ -287,22 +288,24 @@ export function registerIpcHandlers(): void {
   });
 
   // ---------------- 冷区腾挪（relocation） ----------------
+  // 本组会出面向用户的文案（预检警告、失败原因、对话框标题），渲染层每次调用都带上界面语言；
+  // IPC 参数不可信，按 unknown 收，经 toUiLang 归一化（只认 'en'，其余按中文）
 
   ipcMain.handle(IpcChannels.GetColdStorageInfo, async () => {
     return getColdStorageInfo();
   });
 
-  ipcMain.handle(IpcChannels.SetColdStorageDir, async (_event, dir: string) => {
+  ipcMain.handle(IpcChannels.SetColdStorageDir, async (_event, dir: string, lang: unknown) => {
     if (typeof dir !== 'string' || !dir.trim()) {
-      throw new Error('冷区目录不能为空');
+      throw new Error(relocationMessages(toUiLang(lang)).coldDirEmpty);
     }
-    return changeColdStorageDir(dir);
+    return changeColdStorageDir(dir, toUiLang(lang));
   });
 
-  ipcMain.handle(IpcChannels.PickColdStorageDir, async (event) => {
+  ipcMain.handle(IpcChannels.PickColdStorageDir, async (event, lang: unknown) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     const result = await dialog.showOpenDialog(win!, {
-      title: '选择冷区目录（外接盘上的目录）',
+      title: relocationMessages(toUiLang(lang)).pickColdDirTitle,
       properties: ['openDirectory', 'createDirectory']
     });
     if (result.canceled || result.filePaths.length === 0) return null;
@@ -319,8 +322,8 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.RelocationPreflight,
-    async (_event, sourcePath: string, storageMode: RelocationStorageMode) => {
-      return relocationPreflight(sourcePath, normalizeStorageMode(storageMode));
+    async (_event, sourcePath: string, storageMode: RelocationStorageMode, lang: unknown) => {
+      return relocationPreflight(sourcePath, normalizeStorageMode(storageMode), toUiLang(lang));
     }
   );
 
@@ -330,7 +333,8 @@ export function registerIpcHandlers(): void {
       event,
       sourcePath: string,
       storageMode: RelocationStorageMode,
-      presetId: string | null
+      presetId: string | null,
+      lang: unknown
     ) => {
       const sender = event.sender;
       return relocate(
@@ -339,7 +343,8 @@ export function registerIpcHandlers(): void {
         typeof presetId === 'string' ? presetId : null,
         (p: RelocationProgress) => {
           if (!sender.isDestroyed()) sender.send(IpcChannels.RelocationProgress, p);
-        }
+        },
+        toUiLang(lang)
       );
     }
   );
@@ -350,24 +355,30 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.RestoreRelocation,
-    async (event, id: string, targetDir: string, keepCopy: boolean) => {
+    async (event, id: string, targetDir: string, keepCopy: boolean, lang: unknown) => {
       const sender = event.sender;
-      return restoreRelocation(id, targetDir, keepCopy === true, (p: RelocationProgress) => {
-        if (!sender.isDestroyed()) sender.send(IpcChannels.RelocationProgress, p);
-      });
+      return restoreRelocation(
+        id,
+        targetDir,
+        keepCopy === true,
+        (p: RelocationProgress) => {
+          if (!sender.isDestroyed()) sender.send(IpcChannels.RelocationProgress, p);
+        },
+        toUiLang(lang)
+      );
     }
   );
 
-  ipcMain.handle(IpcChannels.VerifyRelocation, async (_event, id: string) => {
-    return verifyRelocation(id);
+  ipcMain.handle(IpcChannels.VerifyRelocation, async (_event, id: string, lang: unknown) => {
+    return verifyRelocation(id, toUiLang(lang));
   });
 
-  ipcMain.handle(IpcChannels.DeleteRelocationCopy, async (_event, id: string, force: boolean) => {
-    return deleteRelocationCopy(id, force === true);
+  ipcMain.handle(IpcChannels.DeleteRelocationCopy, async (_event, id: string, force: boolean, lang: unknown) => {
+    return deleteRelocationCopy(id, force === true, toUiLang(lang));
   });
 
-  ipcMain.handle(IpcChannels.RetryRelocationRemove, async (_event, id: string) => {
-    return retryRelocationRemove(id);
+  ipcMain.handle(IpcChannels.RetryRelocationRemove, async (_event, id: string, lang: unknown) => {
+    return retryRelocationRemove(id, toUiLang(lang));
   });
 
   ipcMain.handle(IpcChannels.ForgetRelocation, async (_event, id: string) => {

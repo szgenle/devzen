@@ -7,10 +7,13 @@
  *  3. 语言（zh/en）默认中文；未来可扩展更多语言。
  */
 
+import type { UiLang } from '@shared/types';
+
 const KEY = 'devzen.preferences.v1';
 
 export type ThemeMode = 'system' | 'dark' | 'light';
-export type Lang = 'zh' | 'en';
+/** 与主进程约定的界面语言（UiLang）；传给主进程出文案的 IPC 都按它收参 */
+export type Lang = UiLang;
 
 export interface Preferences {
   theme: ThemeMode;

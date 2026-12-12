@@ -25,7 +25,8 @@ import type {
   RestoreBundleResult,
   RestoreRelocationResult,
   RestoreResult,
-  ScanProgress
+  ScanProgress,
+  UiLang
 } from '@shared/types';
 
 const api: DevZenAPI = {
@@ -148,52 +149,60 @@ const api: DevZenAPI = {
   getColdStorageInfo: () =>
     ipcRenderer.invoke(IpcChannels.GetColdStorageInfo) as Promise<ColdStorageInfo>,
 
-  setColdStorageDir: (dir: string) =>
-    ipcRenderer.invoke(IpcChannels.SetColdStorageDir, dir) as Promise<{
+  setColdStorageDir: (dir: string, lang: UiLang) =>
+    ipcRenderer.invoke(IpcChannels.SetColdStorageDir, dir, lang) as Promise<{
       settings: AppSettings;
       remapped: number;
     }>,
 
-  pickColdStorageDir: () =>
-    ipcRenderer.invoke(IpcChannels.PickColdStorageDir) as Promise<string | null>,
+  pickColdStorageDir: (lang: UiLang) =>
+    ipcRenderer.invoke(IpcChannels.PickColdStorageDir, lang) as Promise<string | null>,
 
   listRelocationPresets: () =>
     ipcRenderer.invoke(IpcChannels.ListRelocationPresets) as Promise<RelocationPreset[]>,
 
-  relocationPreflight: (sourcePath: string, storageMode: RelocationStorageMode) =>
+  relocationPreflight: (sourcePath: string, storageMode: RelocationStorageMode, lang: UiLang) =>
     ipcRenderer.invoke(
       IpcChannels.RelocationPreflight,
       sourcePath,
-      storageMode
+      storageMode,
+      lang
     ) as Promise<RelocationPreflightResult>,
 
-  relocate: (sourcePath: string, storageMode: RelocationStorageMode, presetId: string | null) =>
+  relocate: (
+    sourcePath: string,
+    storageMode: RelocationStorageMode,
+    presetId: string | null,
+    lang: UiLang
+  ) =>
     ipcRenderer.invoke(
       IpcChannels.Relocate,
       sourcePath,
       storageMode,
-      presetId
+      presetId,
+      lang
     ) as Promise<RelocateResult>,
 
   listRelocations: () =>
     ipcRenderer.invoke(IpcChannels.ListRelocations) as Promise<RelocationRecord[]>,
 
-  restoreRelocation: (id: string, targetDir: string, keepCopy: boolean) =>
+  restoreRelocation: (id: string, targetDir: string, keepCopy: boolean, lang: UiLang) =>
     ipcRenderer.invoke(
       IpcChannels.RestoreRelocation,
       id,
       targetDir,
-      keepCopy
+      keepCopy,
+      lang
     ) as Promise<RestoreRelocationResult>,
 
-  verifyRelocation: (id: string) =>
-    ipcRenderer.invoke(IpcChannels.VerifyRelocation, id) as Promise<{ ok: boolean; error?: string }>,
+  verifyRelocation: (id: string, lang: UiLang) =>
+    ipcRenderer.invoke(IpcChannels.VerifyRelocation, id, lang) as Promise<{ ok: boolean; error?: string }>,
 
-  deleteRelocationCopy: (id: string, force: boolean) =>
-    ipcRenderer.invoke(IpcChannels.DeleteRelocationCopy, id, force) as Promise<void>,
+  deleteRelocationCopy: (id: string, force: boolean, lang: UiLang) =>
+    ipcRenderer.invoke(IpcChannels.DeleteRelocationCopy, id, force, lang) as Promise<void>,
 
-  retryRelocationRemove: (id: string) =>
-    ipcRenderer.invoke(IpcChannels.RetryRelocationRemove, id) as Promise<{
+  retryRelocationRemove: (id: string, lang: UiLang) =>
+    ipcRenderer.invoke(IpcChannels.RetryRelocationRemove, id, lang) as Promise<{
       ok: boolean;
       error?: string;
       errorCode?: string;
